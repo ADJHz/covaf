@@ -1,0 +1,39 @@
+<script setup>
+import { computed } from 'vue';
+import NotificationBell from './NotificationBell.vue';
+import UserMenu from './UserMenu.vue';
+
+const props = defineProps({
+    title: { type: String, default: 'Panel' },
+    userName: { type: String, default: '' },
+    userEmail: { type: String, default: '' },
+    userId: { type: String, default: '' },
+});
+
+const isDark = computed(() => document.documentElement.dataset.theme === 'dark');
+</script>
+
+<template>
+    <header class="institutional-header">
+        <div class="header-inner">
+            <div class="header-leading">
+                <button type="button" class="icon-button mobile-menu-button" data-mobile-open aria-controls="mobile-drawer" aria-expanded="false" aria-label="Abrir menú principal">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </button>
+                <button type="button" class="icon-button desktop-sidebar-toggle" data-sidebar-toggle aria-controls="desktop-sidebar" aria-label="Contraer barra lateral">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M9 4v16M14 9l-3 3 3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+                <div class="header-title"><span>Panel institucional</span><h1>{{ props.title }}</h1></div>
+            </div>
+            <div class="header-actions">
+                <button type="button" class="icon-button theme-toggle" data-theme-toggle :aria-pressed="isDark" aria-label="Cambiar tema">
+                    <svg class="theme-icon theme-icon-light" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                    <svg class="theme-icon theme-icon-dark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 15.1A8.5 8.5 0 0 1 8.9 4a8.5 8.5 0 1 0 11.1 11.1Z" stroke="currentColor" stroke-width="1.8"/></svg>
+                </button>
+                <span class="environment-badge hidden sm:inline-flex"><span aria-hidden="true"></span>Disponible</span>
+                <NotificationBell :user-id="props.userId" />
+                <UserMenu :name="props.userName" :email="props.userEmail" />
+            </div>
+        </div>
+    </header>
+</template>
