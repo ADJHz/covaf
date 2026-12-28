@@ -5,12 +5,15 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
+use App\Http\Requests\Admin\UploadAvatarRequest;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\AdminUserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class UserController extends Controller
 {
@@ -79,5 +82,29 @@ class UserController extends Controller
         $audit->log('user.deleted', null, $old, null, $request);
 
         return response()->json(status: 204);
+    }
+
+    public function avatar(UploadAvatarRequest $request, User $user, ActivityLogger $audit): JsonResponse
+    {
+        Gate::authorize('update', $user);
+
+        $file = $request->file('avatar');
+        $extension = strtolower($file->extension());
+        $name = Str::random(40).'.'.$extension;
+        $path = $file->storeAs('users/avatars', $name, 'public');
+
+        if ($user->avatar_path) {
+            Storage::disk('public')->delete($user->avatar_path);
+        }
+
+        $user->forceFill(['avatar_path' => $path])->save();
+        $audit->log('avatar.updated', $user, null, ['avatar_path' => $path], $request);
+
+        return response()->json([
+            'data' => [
+                'avatar_path' => $path,
+                'avatar_url' => '/storage/'.$path,
+            ],
+        ]);
     }
 }

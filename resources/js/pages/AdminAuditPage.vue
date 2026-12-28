@@ -8,6 +8,60 @@ import { apiGet } from '../api';
 const filters = reactive({ user:'', action:'', from:'' });
 const records = ref([]);
 const selected=ref(null);
+const actionLabels = {
+    'auth.login': 'Inicio de sesión',
+    'auth.logout': 'Cierre de sesión',
+    'profile.updated': 'Perfil actualizado',
+    'password.changed': 'Contraseña cambiada',
+    'avatar.updated': 'Fotografía actualizada',
+    'avatar.deleted': 'Fotografía eliminada',
+    'user.created': 'Usuario creado',
+    'user.updated': 'Usuario actualizado',
+    'user.deleted': 'Usuario eliminado',
+    'role.created': 'Rol creado',
+    'role.updated': 'Rol actualizado',
+    'role.deleted': 'Rol eliminado',
+    'permission.created': 'Permiso creado',
+    'permission.updated': 'Permiso actualizado',
+    'permission.deleted': 'Permiso eliminado',
+    'settings.updated': 'Configuración actualizada',
+};
+
+function formatAction(action) {
+    return actionLabels[action] ?? action.replaceAll('.', ' ');
+}
+
+function formatDetail(record) {
+    if (record.action === 'auth.login') {
+        return 'El usuario inició sesión correctamente.';
+    }
+    if (record.action === 'auth.logout') {
+        return 'El usuario cerró su sesión.';
+    }
+    if (record.action === 'password.changed') {
+        return 'Se cambió la contraseña sin modificar ni exponer el secreto.';
+    }
+    if (record.action === 'avatar.updated') {
+        return 'Se actualizó la fotografía de perfil.';
+    }
+    if (record.action === 'avatar.deleted') {
+        return 'Se eliminó la fotografía de perfil.';
+    }
+    if (record.new_values?.name) {
+        return `Nombre actualizado: ${record.new_values.name}`;
+    }
+    if (record.new_values?.email) {
+        return `Correo actualizado: ${record.new_values.email}`;
+    }
+    if (record.new_values?.active !== undefined) {
+        return record.new_values.active ? 'Cuenta habilitada.' : 'Cuenta inhabilitada.';
+    }
+    if (record.new_values?.keys) {
+        return `Configuraciones modificadas: ${record.new_values.keys.join(', ')}`;
+    }
+    return 'Acción registrada correctamente.';
+}
+
 const filtered=computed(()=>records.value.filter((record)=>(!filters.user||record.user.toLowerCase().includes(filters.user.toLowerCase()))&&(!filters.action||record.action===filters.action)));
 onMounted(async()=>{
     const result=await apiGet('/api/admin/audit-logs',null);
@@ -16,9 +70,10 @@ onMounted(async()=>{
         ...record,
         date: record.created_at ? new Date(record.created_at).toLocaleString() : '',
         user: record.user?.name ?? 'Sistema',
-        detail: record.new_values
-            ? JSON.stringify(record.new_values)
-            : record.action,
+        actionLabel: formatAction(record.action),
+        detail: formatDetail(record),
+        ipAddress: record.ip_address ?? '',
+        userAgent: record.user_agent ?? '',
     }));
 });
 </script>

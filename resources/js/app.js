@@ -34,6 +34,7 @@ if (appHeader) {
         userName: appHeader.dataset.userName,
         userEmail: appHeader.dataset.userEmail,
         userId: appHeader.dataset.userId,
+        userAvatar: appHeader.dataset.userAvatar,
     }).mount(appHeader);
 }
 mount('#admin-users-page', AdminUsersPage);

@@ -17,9 +17,9 @@ onMounted(async()=>{
             language:data.find((item)=>item.key==='language')?.value??general.value.language,
         };
         notifications.value={
-            email:data.find((item)=>item.key==='notifications_email')?.value==='true',
-            security:data.find((item)=>item.key==='notifications_security')?.value==='true',
-            audit:data.find((item)=>item.key==='notifications_audit')?.value==='true',
+            email: ['true','1',1,true].includes(data.find((item)=>item.key==='notifications_email')?.value),
+            security: ['true','1',1,true].includes(data.find((item)=>item.key==='notifications_security')?.value),
+            audit: ['true','1',1,true].includes(data.find((item)=>item.key==='notifications_audit')?.value),
         };
     }
 });

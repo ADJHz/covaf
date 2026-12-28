@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import NotificationBell from './NotificationBell.vue';
 import UserMenu from './UserMenu.vue';
 
@@ -8,9 +8,38 @@ const props = defineProps({
     userName: { type: String, default: '' },
     userEmail: { type: String, default: '' },
     userId: { type: String, default: '' },
+    userAvatar: { type: String, default: '' },
 });
 
 const isDark = computed(() => document.documentElement.dataset.theme === 'dark');
+const avatarUrl = ref(props.userAvatar);
+
+async function refreshProfileAvatar() {
+    try {
+        const response = await fetch('/api/admin/profile', {
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            credentials: 'same-origin',
+        });
+        if (!response.ok) return;
+        const profile = await response.json();
+        if (profile?.data?.avatar_path) {
+            avatarUrl.value = `/storage/${profile.data.avatar_path}?t=${Date.now()}`;
+        } else {
+            avatarUrl.value = '';
+        }
+    } catch {
+        // Keep the server-rendered avatar until the profile is available.
+    }
+}
+
+onMounted(() => {
+    refreshProfileAvatar();
+    window.addEventListener('covaf:avatar-updated', (event) => {
+        avatarUrl.value = event.detail?.avatarUrl
+            ? `${event.detail.avatarUrl}?t=${Date.now()}`
+            : '';
+    });
+});
 </script>
 
 <template>
@@ -32,7 +61,7 @@ const isDark = computed(() => document.documentElement.dataset.theme === 'dark')
                 </button>
                 <span class="environment-badge hidden sm:inline-flex"><span aria-hidden="true"></span>Disponible</span>
                 <NotificationBell :user-id="props.userId" />
-                <UserMenu :name="props.userName" :email="props.userEmail" />
+                <UserMenu :name="props.userName" :email="props.userEmail" :avatar="avatarUrl" />
             </div>
         </div>
     </header>

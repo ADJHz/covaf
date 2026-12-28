@@ -22,10 +22,20 @@ class SettingController extends Controller
     {
         $changed = [];
         foreach ($request->validated('settings') as $item) {
+            $value = $item['value'] ?? null;
+
+            if (($item['type'] ?? 'string') === 'boolean') {
+                $value = filter_var($value, FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false';
+            } elseif (is_array($value)) {
+                $value = json_encode($value);
+            } else {
+                $value = (string) ($value ?? '');
+            }
+
             $changed[] = Setting::updateOrCreate(
                 ['key' => $item['key']],
                 [
-                    'value' => is_array($item['value'] ?? null) ? json_encode($item['value']) : (string) ($item['value'] ?? ''),
+                    'value' => $value,
                     'type' => $item['type'] ?? 'string',
                 ],
             );

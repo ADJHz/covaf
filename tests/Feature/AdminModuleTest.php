@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Role;
+use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -84,6 +85,43 @@ class AdminModuleTest extends TestCase
         $response->assertOk();
         $path = $response->json('data.avatar_path');
         Storage::disk('public')->assertExists($path);
+    }
+
+    public function test_administrator_can_upload_avatar_for_selected_user(): void
+    {
+        Storage::fake('public');
+        $admin = $this->createAdmin();
+        $target = User::factory()->create(['active' => true]);
+
+        $this->actingAs($admin)
+            ->postJson("/api/admin/users/{$target->id}/avatar", [
+                'avatar' => UploadedFile::fake()->image('selected.png', 120, 120),
+            ])
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['avatar_path', 'avatar_url']]);
+
+        $target->refresh();
+        $this->assertNotNull($target->avatar_path);
+        Storage::disk('public')->assertExists($target->avatar_path);
+    }
+
+    public function test_notification_preferences_are_persisted_as_boolean_values(): void
+    {
+        $admin = $this->createAdmin();
+
+        $this->actingAs($admin)
+            ->putJson('/api/admin/settings', [
+                'settings' => [
+                    ['key' => 'notifications_email', 'value' => false, 'type' => 'boolean'],
+                    ['key' => 'notifications_security', 'value' => true, 'type' => 'boolean'],
+                    ['key' => 'notifications_audit', 'value' => false, 'type' => 'boolean'],
+                ],
+            ])
+            ->assertOk();
+
+        $this->assertSame('false', Setting::where('key', 'notifications_email')->value('value'));
+        $this->assertSame('true', Setting::where('key', 'notifications_security')->value('value'));
+        $this->assertSame('false', Setting::where('key', 'notifications_audit')->value('value'));
     }
 
     private function createAdmin(): User

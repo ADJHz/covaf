@@ -2,13 +2,24 @@
 import { ref } from 'vue';
 import UserAvatar from '../UserAvatar.vue';
 const props = defineProps({ name: String, modelValue: String });
-const emit = defineEmits(['update:modelValue']);
+const emit = defineEmits(['update:modelValue', 'file']);
 const preview = ref(props.modelValue);
 function onFile(event) {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        event.target.value = '';
+        emit('file', null);
+        return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+        event.target.value = '';
+        emit('file', null);
+        return;
+    }
     preview.value = URL.createObjectURL(file);
     emit('update:modelValue', preview.value);
+    emit('file', file);
 }
 </script>
 <template>

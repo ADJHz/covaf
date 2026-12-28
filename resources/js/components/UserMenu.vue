@@ -1,14 +1,14 @@
 <script setup>
 import { ref } from 'vue';
 import UserAvatar from './UserAvatar.vue';
-defineProps({ name: String, email: String });
+defineProps({ name: String, email: String, avatar: String });
 const open = ref(false);
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
 </script>
 <template>
     <div class="relative">
         <button type="button" class="flex items-center gap-2 rounded-lg p-1 text-white" :aria-expanded="open" aria-haspopup="menu" @click="open = !open">
-            <UserAvatar :name="name" size="sm"/>
+            <UserAvatar :name="name" :src="avatar" size="sm"/>
             <span class="hidden max-w-32 truncate text-sm font-semibold md:block">{{ name || 'Usuario' }}</span>
             <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="m5 7 5 5 5-5H5Z"/></svg>
         </button>

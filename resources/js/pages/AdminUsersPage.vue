@@ -58,7 +58,42 @@ async function save(payload) {
             body.password = payload.password;
             body.password_confirmation = payload.passwordConfirmation;
         }
-        await apiSend(payload.id ? `/api/admin/users/${payload.id}` : '/api/admin/users', payload.id ? 'PUT' : 'POST', body);
+        const saved = await apiSend(payload.id ? `/api/admin/users/${payload.id}` : '/api/admin/users', payload.id ? 'PUT' : 'POST', body);
+
+        const targetUser = payload.id
+            ? saved?.data
+            : saved?.data;
+
+        if (payload.avatarFile && targetUser?.id) {
+            const formData = new FormData();
+            formData.append('avatar', payload.avatarFile);
+
+            const response = await fetch(`/api/admin/users/${targetUser.id}/avatar`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '',
+                },
+                body: formData,
+            });
+
+            if (!response.ok) {
+                const problem = await response.json().catch(() => null);
+                throw new Error(problem?.message || 'No se pudo guardar la fotografía.');
+            }
+
+            const avatarResult = await response.json();
+            const avatarUrl = avatarResult?.data?.avatar_url ?? '';
+
+            if (payload.id === Number(document.querySelector('#app-header')?.dataset.userId)) {
+                window.dispatchEvent(new CustomEvent('covaf:avatar-updated', {
+                    detail: { avatarUrl },
+                }));
+            }
+        }
+
         await loadUsers();
         modal.value = false;
     } catch (exception) {
