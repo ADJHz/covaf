@@ -67,12 +67,12 @@
                                 ])>
                                     <span>Importación Excel</span>
                                 </a>
-                                <a href="{{ route('billing.work-orders') }}" @class([
+                                {{-- <a href="{{ route('billing.work-orders') }}" @class([
                                     'nav-link',
                                     'is-active' => request()->routeIs('billing.work-orders'),
                                 ])>
                                     <span>Órdenes de trabajo</span>
-                                </a>
+                                </a> --}}
                                 <a href="{{ route('billing.records') }}" @class([
                                     'nav-link',
                                     'is-active' => request()->routeIs('billing.records'),
