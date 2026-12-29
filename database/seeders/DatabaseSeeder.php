@@ -48,6 +48,14 @@ class DatabaseSeeder extends Seeder
             'audit' => ['audit.view', 'audit.export'],
             'settings' => ['settings.view', 'settings.update'],
             'notifications' => ['notifications.view', 'notifications.manage', 'notifications.mark-read'],
+            'billing' => [
+                'billing.view',
+                'billing.import',
+                'billing.catalogs.manage',
+                'billing.records.manage',
+                'billing.documents.view',
+                'billing.documents.generate',
+            ],
         ];
 
         foreach ($permissions as $group => $slugs) {

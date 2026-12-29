@@ -44,6 +44,15 @@ return [
             'after_commit' => false,
         ],
 
+        'billing' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => env('DB_BILLING_QUEUE', 'billing-imports'),
+            'retry_after' => (int) env('DB_BILLING_QUEUE_RETRY_AFTER', 960),
+            'after_commit' => false,
+        ],
+
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => env('BEANSTALKD_QUEUE_HOST', 'localhost'),

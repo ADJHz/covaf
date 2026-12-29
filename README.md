@@ -56,3 +56,13 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## Carga de datos y rendimiento
+
+Las tablas administrativas y de facturación consultan sus registros en Laravel mediante paginación del servidor. Los endpoints paginados aceptan `page` y `per_page`, con límites para evitar respuestas sin acotar; los filtros se aplican antes de paginar. El historial de notificaciones también usa páginas de 20 elementos y carga más resultados al desplazarse, con deduplicación por ID, estado de carga y opción de reintento.
+
+Las lecturas de referencia elegibles pueden usar la caché en memoria de Vue: tiene un máximo de 40 entradas y 30 segundos de TTL, y se invalida al completar una escritura. Las lecturas de tablas que cambian con frecuencia no se guardan en esa caché. En Laravel, los catálogos de referencia usan caché con invalidación cuando se actualizan. Las búsquedas de usuarios y auditoría se aplican en el servidor; las solicitudes reemplazadas se cancelan y la búsqueda se retrasa para evitar peticiones por cada tecla.
+
+Los formularios y paneles administrativos secundarios se cargan bajo demanda. La entrada Vue importa cada página solo cuando existe su contenedor; en facturación, el encabezado se renderiza desde Blade antes de montar Vue y el espacio de contenido se reserva para reducir LCP y CLS. La cabecera del panel reserva su altura y el estado de la barra lateral se aplica desde el `<head>` para evitar saltos al inicializar JavaScript. Las tablas muestran estados de carga parciales mediante `TableSkeleton.vue`; el historial de notificaciones presenta carga inicial, carga progresiva y errores recuperables mediante `InfiniteScrollLoader.vue`.
+
+Para validar cambios de rendimiento, ejecutar las pruebas PHP relacionadas y `npm run build`. Las mediciones locales deben compararse con el mismo conjunto de datos y entorno; los tiempos de desarrollo no representan por sí solos el rendimiento de producción.

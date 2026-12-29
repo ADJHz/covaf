@@ -2,6 +2,7 @@
 
 <div
     id="app-header"
+    class="app-header-mount"
     data-title="{{ $title }}"
     data-user-name="{{ auth()->check() ? auth()->user()->name : '' }}"
     data-user-email="{{ auth()->check() ? auth()->user()->email : '' }}"

@@ -5,11 +5,15 @@
     $canViewAudit = auth()->check() && auth()->user()->hasPermission('audit.view');
     $canViewSettings = auth()->check() && auth()->user()->hasPermission('settings.view');
     $showControlPanel = $canViewUsers || $canViewRoles || $canViewAudit || $canViewSettings;
+    $canViewBilling = auth()->check() && auth()->user()->hasPermission('billing.view');
+    $canViewBillingDocuments = auth()->check() && auth()->user()->hasPermission('billing.documents.view');
+    $showBilling = $canViewBilling || $canViewBillingDocuments;
     $controlPanelActive =
         request()->routeIs('admin.users') ||
         request()->routeIs('admin.roles') ||
         request()->routeIs('admin.audit') ||
         request()->routeIs('admin.settings');
+    $billingActive = request()->routeIs('billing.*');
 @endphp
 
 <aside id="desktop-sidebar" class="desktop-sidebar" aria-label="Barra lateral institucional">
@@ -35,6 +39,66 @@
                 </svg>
                 <span>Inicio</span>
             </a>
+            @auth
+                @if ($showBilling)
+                    <details class="control-panel" @if ($billingActive) open @endif>
+                        <summary class="nav-link control-panel-summary">
+                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                <path d="M4 5.5h16v13H4zM8 9h8M8 12h8M8 15h5" stroke="currentColor" stroke-width="1.7"
+                                    stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <span>Facturación</span>
+                            <svg class="control-panel-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                <path d="m6 8 4 4 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                    stroke-linejoin="round" />
+                            </svg>
+                        </summary>
+                        <div class="control-panel-links">
+                            @if ($canViewBilling)
+                                <a href="{{ route('billing.dashboard') }}" @class([
+                                    'nav-link',
+                                    'is-active' => request()->routeIs('billing.dashboard'),
+                                ])>
+                                    <span>Resumen</span>
+                                </a>
+                                <a href="{{ route('billing.imports') }}" @class([
+                                    'nav-link',
+                                    'is-active' => request()->routeIs('billing.imports'),
+                                ])>
+                                    <span>Importación Excel</span>
+                                </a>
+                                <a href="{{ route('billing.work-orders') }}" @class([
+                                    'nav-link',
+                                    'is-active' => request()->routeIs('billing.work-orders'),
+                                ])>
+                                    <span>Órdenes de trabajo</span>
+                                </a>
+                                <a href="{{ route('billing.records') }}" @class([
+                                    'nav-link',
+                                    'is-active' => request()->routeIs('billing.records'),
+                                ])>
+                                    <span>Registro de oficios</span>
+                                </a>
+                            @endif
+                            @if ($canViewBillingDocuments)
+                                <a href="{{ route('billing.documents') }}" @class([
+                                    'nav-link',
+                                    'is-active' => request()->routeIs('billing.documents'),
+                                ])>
+                                    <span>Documentos</span>
+                                </a>
+                            @endif
+                            <a href="{{ route('billing.catalogs') }}" @class([
+                                'nav-link',
+                                'is-active' => request()->routeIs('billing.catalogs'),
+                            ])>
+                                <span>Catálogos</span>
+                            </a>
+                            </a>
+                        </div>
+                    </details>
+                @endif
+            @endauth
             @auth
                 @if ($showControlPanel)
                     <details class="control-panel" @if ($controlPanelActive) open @endif>
@@ -137,6 +201,48 @@
             <span>Inicio</span>
         </a>
         @auth
+            @if ($showBilling)
+                <details class="control-panel" @if ($billingActive) open @endif>
+                    <summary class="nav-link control-panel-summary">
+                        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path d="M4 5.5h16v13H4zM8 9h8M8 12h8M8 15h5" stroke="currentColor" stroke-width="1.7"
+                                stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                        <span>Facturación</span>
+                    </summary>
+                    <div class="control-panel-links">
+                        @if ($canViewBilling)
+                            <a href="{{ route('billing.dashboard') }}" @class([
+                                'nav-link',
+                                'is-active' => request()->routeIs('billing.dashboard'),
+                            ])>Resumen</a>
+                            <a href="{{ route('billing.imports') }}" @class([
+                                'nav-link',
+                                'is-active' => request()->routeIs('billing.imports'),
+                            ])>Importación Excel</a>
+                            <a href="{{ route('billing.work-orders') }}" @class([
+                                'nav-link',
+                                'is-active' => request()->routeIs('billing.work-orders'),
+                            ])>Órdenes de
+                                trabajo</a>
+                            <a href="{{ route('billing.catalogs') }}" @class([
+                                'nav-link',
+                                'is-active' => request()->routeIs('billing.catalogs'),
+                            ])>Catálogos</a>
+                            <a href="{{ route('billing.records') }}" @class([
+                                'nav-link',
+                                'is-active' => request()->routeIs('billing.records'),
+                            ])>Registro de oficios</a>
+                        @endif
+                        @if ($canViewBillingDocuments)
+                            <a href="{{ route('billing.documents') }}" @class([
+                                'nav-link',
+                                'is-active' => request()->routeIs('billing.documents'),
+                            ])>Documentos</a>
+                        @endif
+                    </div>
+                </details>
+            @endif
             @if ($showControlPanel)
                 <details class="control-panel" @if ($controlPanelActive) open @endif>
                     <summary class="nav-link control-panel-summary">

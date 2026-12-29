@@ -9,8 +9,8 @@ const error = ref('');
 const modal = ref(false), selected = ref(null);
 onMounted(async () => {
     const [roleResult, permissionResult] = await Promise.all([
-        apiGet('/api/admin/roles', null),
-        apiGet('/api/admin/permissions', null),
+        apiGet('/api/admin/roles', null, { cacheTtlMs: 15_000 }),
+        apiGet('/api/admin/permissions', null, { cacheTtlMs: 15_000 }),
     ]);
     roles.value = Array.isArray(roleResult?.data?.data)
         ? roleResult.data.data
@@ -34,7 +34,7 @@ async function save(payload) {
             permissions: permissionIds,
         };
         await apiSend(payload.id ? `/api/admin/roles/${payload.id}` : '/api/admin/roles', payload.id ? 'PUT' : 'POST', body);
-        const result = await apiGet('/api/admin/roles', null);
+        const result = await apiGet('/api/admin/roles', null, { cacheTtlMs: 15_000 });
         roles.value = Array.isArray(result?.data?.data)
             ? result.data.data
             : (Array.isArray(result?.data) ? result.data : []);

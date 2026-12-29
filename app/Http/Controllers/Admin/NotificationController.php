@@ -12,19 +12,37 @@ class NotificationController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
         $activeNotifications = $request->user()
             ->notifications()
             ->whereNull('archived_at');
 
         $unreadCount = (clone $activeNotifications)->whereNull('read_at')->count();
         $notifications = $activeNotifications
-            ->latest()
-            ->limit(20)
-            ->get();
+            ->latest('created_at')
+            ->orderByDesc('id')
+            ->paginate(
+                $validated['per_page'] ?? 20,
+                ['*'],
+                'page',
+                $validated['page'] ?? 1,
+            );
 
         return response()->json([
             'unread_count' => $unreadCount,
-            'notifications' => $notifications->map(fn ($notification) => $this->serialize($notification)),
+            'notifications' => $notifications->getCollection()
+                ->map(fn ($notification) => $this->serialize($notification))
+                ->values(),
+            'pagination' => [
+                'current_page' => $notifications->currentPage(),
+                'last_page' => $notifications->lastPage(),
+                'per_page' => $notifications->perPage(),
+                'total' => $notifications->total(),
+                'has_more_pages' => $notifications->hasMorePages(),
+            ],
         ]);
     }
 

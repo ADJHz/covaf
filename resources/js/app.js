@@ -1,46 +1,38 @@
-import { createApp } from 'vue';
-import ExampleCard from './components/ExampleCard.vue';
-import AppHeader from './components/AppHeader.vue';
-import AdminUsersPage from './pages/AdminUsersPage.vue';
-import AdminRolesPage from './pages/AdminRolesPage.vue';
-import AdminAuditPage from './pages/AdminAuditPage.vue';
-import AdminSettingsPage from './pages/AdminSettingsPage.vue';
-import './echo';
-
-const mount = (selector, component) => {
+const mount = (selector, loadComponent, getProps = (element) => Object.fromEntries(
+    [...element.attributes]
+        .filter((attribute) => attribute.name.startsWith('data-'))
+        .map((attribute) => [
+            attribute.name
+                .replace(/^data-/, '')
+                .replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()),
+            attribute.value,
+        ]),
+)) => {
     const element = document.querySelector(selector);
 
-    if (element) {
-        const props = Object.fromEntries(
-            [...element.attributes]
-                .filter((attribute) => attribute.name.startsWith('data-'))
-                .map((attribute) => [
-                    attribute.name
-                        .replace(/^data-/, '')
-                        .replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()),
-                    attribute.value,
-                ]),
-        );
-        createApp(component, props).mount(element);
+    if (!element) {
+        return;
     }
+
+    const props = getProps(element);
+    void Promise.all([import('vue'), loadComponent()]).then(([vue, module]) => {
+        vue.createApp(module.default, props).mount(element);
+    });
 };
 
-mount('#example-card', ExampleCard);
-
-const appHeader = document.querySelector('#app-header');
-if (appHeader) {
-    createApp(AppHeader, {
+mount('#example-card', () => import('./components/ExampleCard.vue'));
+mount('#app-header', () => import('./components/AppHeader.vue'), (appHeader) => ({
         title: appHeader.dataset.title,
         userName: appHeader.dataset.userName,
         userEmail: appHeader.dataset.userEmail,
         userId: appHeader.dataset.userId,
         userAvatar: appHeader.dataset.userAvatar,
-    }).mount(appHeader);
-}
-mount('#admin-users-page', AdminUsersPage);
-mount('#admin-roles-page', AdminRolesPage);
-mount('#admin-audit-page', AdminAuditPage);
-mount('#admin-settings-page', AdminSettingsPage);
+    }));
+mount('#admin-users-page', () => import('./pages/AdminUsersPage.vue'));
+mount('#admin-roles-page', () => import('./pages/AdminRolesPage.vue'));
+mount('#admin-audit-page', () => import('./pages/AdminAuditPage.vue'));
+mount('#admin-settings-page', () => import('./pages/AdminSettingsPage.vue'));
+mount('#billing-page', () => import('./pages/BillingPage.vue'));
 
 const THEME_STORAGE_KEY = 'covaf.theme';
 
@@ -106,6 +98,7 @@ const setDesktopSidebarCollapsed = (collapsed) => {
     }
 
     appShell.classList.toggle('is-collapsed', collapsed);
+    document.documentElement.dataset.sidebarCollapsed = String(collapsed);
     desktopToggle?.setAttribute('aria-expanded', String(!collapsed));
     desktopToggle?.setAttribute('aria-label', collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral');
     desktopToggle?.classList.toggle('is-active', collapsed);

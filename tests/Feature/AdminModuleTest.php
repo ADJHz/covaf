@@ -2,12 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class AdminModuleTest extends TestCase
@@ -87,6 +90,67 @@ class AdminModuleTest extends TestCase
         Storage::disk('public')->assertExists($path);
     }
 
+    public function test_audit_user_filter_applies_across_the_full_dataset(): void
+    {
+        $admin = $this->createAdmin();
+        $matchingUser = User::factory()->create(['name' => 'María Filtro', 'active' => true]);
+        $otherUser = User::factory()->create(['name' => 'Usuario Ajeno', 'active' => true]);
+
+        for ($index = 1; $index <= 12; $index++) {
+            AuditLog::create([
+                'user_id' => $matchingUser->id,
+                'action' => 'user.updated',
+            ]);
+        }
+        for ($index = 1; $index <= 12; $index++) {
+            AuditLog::create([
+                'user_id' => $otherUser->id,
+                'action' => 'user.deleted',
+            ]);
+        }
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/audit-logs?user=María&per_page=5')
+            ->assertOk()
+            ->assertJsonPath('total', 12)
+            ->assertJsonPath('per_page', 5)
+            ->assertJsonCount(5, 'data')
+            ->assertJsonMissing(['action' => 'user.deleted']);
+
+        foreach ($this->actingAs($admin)
+            ->getJson('/api/admin/audit-logs?user=María&per_page=5&page=3')
+            ->json('data') as $record) {
+            $this->assertSame('María Filtro', $record['user']['name']);
+        }
+    }
+
+    public function test_audit_from_filter_applies_across_the_full_dataset(): void
+    {
+        $admin = $this->createAdmin();
+        $user = User::factory()->create(['active' => true]);
+
+        $older = AuditLog::create([
+            'user_id' => $user->id,
+            'action' => 'profile.updated',
+        ]);
+        $older->forceFill(['created_at' => '2026-01-10 10:00:00'])->save();
+
+        for ($index = 1; $index <= 12; $index++) {
+            $newer = AuditLog::create([
+                'user_id' => $user->id,
+                'action' => 'profile.updated',
+            ]);
+            $newer->forceFill(['created_at' => '2026-12-20 10:00:00'])->save();
+        }
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/audit-logs?from=2026-12-01&per_page=5')
+            ->assertOk()
+            ->assertJsonPath('total', 12)
+            ->assertJsonCount(5, 'data')
+            ->assertJsonMissing(['created_at' => '2026-01-10T10:00:00.000000Z']);
+    }
+
     public function test_administrator_can_upload_avatar_for_selected_user(): void
     {
         Storage::fake('public');
@@ -124,6 +188,54 @@ class AdminModuleTest extends TestCase
         $this->assertSame('false', Setting::where('key', 'notifications_audit')->value('value'));
     }
 
+    public function test_notification_history_paginates_without_repeating_or_exposing_other_users_items(): void
+    {
+        $user = User::factory()->create(['active' => true]);
+        $otherUser = User::factory()->create(['active' => true]);
+        $notificationIds = [];
+
+        for ($index = 1; $index <= 5; $index++) {
+            $notificationIds[] = $this->createNotification($user, "Aviso {$index}", $index);
+        }
+
+        $otherNotificationId = $this->createNotification($otherUser, 'Aviso ajeno', 1);
+
+        $firstPage = $this->actingAs($user)
+            ->getJson('/admin/notifications?per_page=2&page=1')
+            ->assertOk()
+            ->assertJsonPath('pagination.current_page', 1)
+            ->assertJsonPath('pagination.last_page', 3)
+            ->assertJsonPath('pagination.has_more_pages', true)
+            ->assertJsonCount(2, 'notifications');
+        $secondPage = $this->getJson('/admin/notifications?per_page=2&page=2')
+            ->assertOk()
+            ->assertJsonPath('pagination.current_page', 2)
+            ->assertJsonCount(2, 'notifications');
+
+        $firstPageIds = array_column($firstPage->json('notifications'), 'id');
+        $secondPageIds = array_column($secondPage->json('notifications'), 'id');
+
+        $this->assertSame([$notificationIds[0], $notificationIds[1]], $firstPageIds);
+        $this->assertCount(4, array_unique([...$firstPageIds, ...$secondPageIds]));
+        $this->assertNotContains($otherNotificationId, [...$firstPageIds, ...$secondPageIds]);
+    }
+
+    public function test_notification_history_rejects_invalid_pagination_values(): void
+    {
+        $user = User::factory()->create(['active' => true]);
+
+        $this->actingAs($user)
+            ->getJson('/admin/notifications?per_page=0')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('per_page');
+        $this->getJson('/admin/notifications?per_page=101')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('per_page');
+        $this->getJson('/admin/notifications?page=0')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('page');
+    }
+
     private function createAdmin(): User
     {
         $role = Role::create([
@@ -139,5 +251,25 @@ class AdminModuleTest extends TestCase
         $user->roles()->attach($role);
 
         return $user;
+    }
+
+    private function createNotification(User $user, string $title, int $minutesAgo): string
+    {
+        $id = (string) Str::uuid();
+        $createdAt = now()->subMinutes($minutesAgo);
+
+        DB::table('notifications')->insert([
+            'id' => $id,
+            'type' => 'App\\Notifications\\TestNotification',
+            'notifiable_type' => User::class,
+            'notifiable_id' => $user->id,
+            'data' => json_encode(['title' => $title, 'message' => $title], JSON_THROW_ON_ERROR),
+            'read_at' => null,
+            'archived_at' => null,
+            'created_at' => $createdAt,
+            'updated_at' => $createdAt,
+        ]);
+
+        return $id;
     }
 }

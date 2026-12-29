@@ -22,13 +22,19 @@ class UserController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'search' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
         $users = User::query()
             ->with(['roles', 'directPermissions'])
             ->when($request->filled('search'), function ($query) use ($request) {
                 $search = $request->string('search')->toString();
                 $query->where(fn ($q) => $q->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%"));
             })
-            ->paginate((int) $request->integer('per_page', 20));
+            ->orderBy('id')
+            ->paginate($validated['per_page'] ?? 20);
 
         return response()->json($users);
     }

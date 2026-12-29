@@ -7,6 +7,12 @@ use App\Http\Controllers\Api\Admin\ProfileController;
 use App\Http\Controllers\Api\Admin\RoleController;
 use App\Http\Controllers\Api\Admin\SettingController;
 use App\Http\Controllers\Api\Admin\UserController;
+use App\Http\Controllers\Api\Billing\BillingCatalogController;
+use App\Http\Controllers\Api\Billing\BillingDashboardController;
+use App\Http\Controllers\Api\Billing\BillingDocumentController;
+use App\Http\Controllers\Api\Billing\BillingImportController;
+use App\Http\Controllers\Api\Billing\BillingRecordController;
+use App\Http\Controllers\Api\Billing\BillingWorkOrderController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('admin')->middleware(['web', 'auth', 'active', 'throttle:intranet'])->group(function (): void {
@@ -44,4 +50,30 @@ Route::prefix('admin')->middleware(['web', 'auth', 'active', 'throttle:intranet'
     Route::get('notifications', [NotificationController::class, 'index']);
     Route::post('notifications/read-all', [NotificationController::class, 'markAllRead']);
     Route::post('notifications/{notification}/read', [NotificationController::class, 'markRead']);
+});
+
+Route::prefix('billing')->middleware(['web', 'auth', 'active', 'throttle:intranet'])->group(function (): void {
+    Route::get('dashboard', BillingDashboardController::class)->middleware('permission:billing.view');
+
+    Route::post('imports/preview', [BillingImportController::class, 'preview'])->middleware('permission:billing.import');
+    Route::post('imports/{billingImport}/confirm', [BillingImportController::class, 'confirm'])->middleware('permission:billing.import');
+    Route::get('imports', [BillingImportController::class, 'index'])->middleware('permission:billing.view');
+    Route::get('imports/{billingImport}', [BillingImportController::class, 'show'])->middleware('permission:billing.view');
+    Route::get('imports/{billingImport}/errors', [BillingImportController::class, 'errors'])->middleware('permission:billing.view');
+
+    Route::get('catalogs', [BillingCatalogController::class, 'index'])->middleware('permission:billing.view');
+    Route::post('catalogs', [BillingCatalogController::class, 'store'])->middleware('permission:billing.catalogs.manage');
+    Route::put('catalogs/{billingCatalogItem}', [BillingCatalogController::class, 'update'])->middleware('permission:billing.catalogs.manage');
+    Route::delete('catalogs/{billingCatalogItem}', [BillingCatalogController::class, 'destroy'])->middleware('permission:billing.catalogs.manage');
+
+    Route::get('work-orders', [BillingWorkOrderController::class, 'index'])->middleware('permission:billing.view');
+    Route::get('work-orders/{billingWorkOrder}', [BillingWorkOrderController::class, 'show'])->middleware('permission:billing.view');
+
+    Route::get('records', [BillingRecordController::class, 'index'])->middleware('permission:billing.view');
+    Route::put('work-orders/{billingWorkOrder}/record', [BillingRecordController::class, 'store'])->middleware('permission:billing.records.manage');
+
+    Route::get('documents', [BillingDocumentController::class, 'index'])->middleware('permission:billing.documents.view');
+    Route::post('documents', [BillingDocumentController::class, 'store'])->middleware('permission:billing.documents.generate');
+    Route::get('documents/{billingDocument}/pdf', [BillingDocumentController::class, 'pdf'])->middleware('permission:billing.documents.view');
+    Route::get('documents/{billingDocument}/download', [BillingDocumentController::class, 'download'])->middleware('permission:billing.documents.view');
 });

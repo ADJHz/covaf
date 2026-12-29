@@ -45,7 +45,7 @@
     --surface: #ffffff;
     --canvas: #f4f7f9;
     --border: #dfe7ec;
-    --text: #ffffff;
+    --text: #17212b;
     --text-muted: #65717d;
 }
 
@@ -133,7 +133,7 @@
     min-width: 0;
     align-items: center;
     gap: 0.75rem;
-    color: var(--text);
+    color: white;
     text-decoration: none;
 }
 
@@ -291,6 +291,18 @@
     border-bottom: 1px solid var(--border);
     background: var(--institution-strong);
     backdrop-filter: blur(10px);
+}
+
+.app-header-mount {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    min-height: var(--header-height);
+    background: var(--institution-strong);
+}
+
+.app-header-mount > .institutional-header {
+    position: static;
 }
 
 .institutional-header,
@@ -732,6 +744,10 @@
 
     .app-shell.is-collapsed {
         display: grid;
+        grid-template-columns: var(--sidebar-collapsed-width) minmax(0, 1fr);
+    }
+
+    html[data-sidebar-collapsed="true"] .app-shell {
         grid-template-columns: var(--sidebar-collapsed-width) minmax(0, 1fr);
     }
 

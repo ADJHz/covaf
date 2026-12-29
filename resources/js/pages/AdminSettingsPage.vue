@@ -8,7 +8,7 @@ const general=ref({ institution_name:'COVAF', timezone:'America/Mexico_City', la
 const notifications=ref({ email:true, security:true, audit:false });
 const saved=ref('');
 onMounted(async()=>{
-    const result=await apiGet('/api/admin/settings',null);
+    const result=await apiGet('/api/admin/settings',null,{ cacheTtlMs: 15_000 });
     const data=Array.isArray(result?.data)?result.data:[];
     if(data.length){
         general.value={

@@ -39,6 +39,27 @@ Route::middleware(['auth', 'active'])->prefix('admin')->group(function (): void 
     Route::post('/notifications/{notification}/archive', [NotificationController::class, 'archive'])->name('admin.notifications.archive');
 });
 
+Route::middleware(['auth', 'active'])->prefix('facturacion')->group(function (): void {
+    Route::get('/dashboard', fn () => view('billing.page', ['page' => 'dashboard']))
+        ->middleware('permission:billing.view')
+        ->name('billing.dashboard');
+    Route::get('/importacion', fn () => view('billing.page', ['page' => 'imports']))
+        ->middleware('permission:billing.view')
+        ->name('billing.imports');
+    Route::get('/ordenes', fn () => view('billing.page', ['page' => 'work-orders']))
+        ->middleware('permission:billing.view')
+        ->name('billing.work-orders');
+    Route::get('/catalogos', fn () => view('billing.page', ['page' => 'catalogs']))
+        ->middleware('permission:billing.view')
+        ->name('billing.catalogs');
+    Route::get('/registro-oficios', fn () => view('billing.page', ['page' => 'records']))
+        ->middleware('permission:billing.view')
+        ->name('billing.records');
+    Route::get('/documentos', fn () => view('billing.page', ['page' => 'documents']))
+        ->middleware('permission:billing.documents.view')
+        ->name('billing.documents');
+});
+
 Route::middleware(['auth', 'active'])->prefix('admin')->group(function (): void {
     Route::get('/users', fn () => view('admin.users'))->name('admin.users');
     Route::get('/roles', fn () => view('admin.roles'))->name('admin.roles');
