@@ -23,6 +23,7 @@
             ],
             'records' => [
                 'title' => 'Registro de oficios',
+                'description' => '',
             ],
             'documents' => [
                 'title' => 'Documentos oficiales',
@@ -44,6 +45,7 @@
                 <h1 class="text-2xl font-bold text-slate-950 dark:text-white">
                     {{ $billingPage['title'] }}
                 </h1>
+                <p class="text-sm text-slate-600 dark:text-slate-300">{{ $billingPage['description'] }}</p>
             </div>
             <div id="billing-page-actions" class="min-h-10 min-w-32"></div>
         </header>

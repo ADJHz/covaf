@@ -73,6 +73,10 @@ class BillingModuleTest extends TestCase
             ->assertOk()
             ->assertSee('Resumen de facturación')
             ->assertSee('Consulta el estado de la matriz, los registros y los documentos generados.')
+            ->assertSee('data-mobile-open', false)
+            ->assertSee('data-sidebar-toggle', false)
+            ->assertSee('data-theme-toggle', false)
+            ->assertSee('aria-label="Notificaciones"', false)
             ->assertDontSee('Cargando…');
     }
 

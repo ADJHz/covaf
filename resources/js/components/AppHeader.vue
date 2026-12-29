@@ -12,6 +12,9 @@ const props = defineProps({
 });
 
 const isDark = computed(() => document.documentElement.dataset.theme === 'dark');
+const isSidebarCollapsed = computed(
+    () => document.documentElement.dataset.sidebarCollapsed === 'true',
+);
 const avatarUrl = ref(props.userAvatar);
 
 async function refreshProfileAvatar() {
@@ -49,13 +52,13 @@ onMounted(() => {
                 <button type="button" class="icon-button mobile-menu-button" data-mobile-open aria-controls="mobile-drawer" aria-expanded="false" aria-label="Abrir menú principal">
                     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 </button>
-                <button type="button" class="icon-button desktop-sidebar-toggle" data-sidebar-toggle aria-controls="desktop-sidebar" aria-label="Contraer barra lateral">
+                <button type="button" class="icon-button desktop-sidebar-toggle" :class="{ 'is-active': isSidebarCollapsed }" data-sidebar-toggle aria-controls="desktop-sidebar" :aria-expanded="String(!isSidebarCollapsed)" :aria-label="isSidebarCollapsed ? 'Expandir barra lateral' : 'Contraer barra lateral'">
                     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M9 4v16M14 9l-3 3 3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                 </button>
                 <div class="header-title"><span>Panel institucional</span><h1>{{ props.title }}</h1></div>
             </div>
             <div class="header-actions">
-                <button type="button" class="icon-button theme-toggle" data-theme-toggle :aria-pressed="isDark" aria-label="Cambiar tema">
+                <button type="button" class="icon-button theme-toggle" data-theme-toggle :aria-pressed="isDark" :aria-label="isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'">
                     <svg class="theme-icon theme-icon-light" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                     <svg class="theme-icon theme-icon-dark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 15.1A8.5 8.5 0 0 1 8.9 4a8.5 8.5 0 1 0 11.1 11.1Z" stroke="currentColor" stroke-width="1.8"/></svg>
                 </button>

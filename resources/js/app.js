@@ -53,26 +53,26 @@ const applyTheme = (theme) => {
 
 applyTheme(document.documentElement.dataset.theme || 'light');
 
-document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
-    button.addEventListener('click', () => {
-        const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-        applyTheme(nextTheme);
+document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target?.closest('[data-theme-toggle]')) {
+        return;
+    }
 
-        try {
-            window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-        } catch {
-            // The visual preference remains available for the current page.
-        }
-    });
+    const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(nextTheme);
+
+    try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    } catch {
+        // The visual preference remains available for the current page.
+    }
 });
 
 const SIDEBAR_STORAGE_KEY = 'covaf.sidebarCollapsed';
 const appShell = document.querySelector('#app-shell');
-const desktopToggle = document.querySelector('[data-sidebar-toggle]');
-const mobileOpen = document.querySelector('[data-mobile-open]');
 const mobileDrawer = document.querySelector('#mobile-drawer');
 const mobileBackdrop = document.querySelector('#mobile-backdrop');
-const mobileCloseButtons = document.querySelectorAll('[data-mobile-close]');
 
 let mobileTrigger = null;
 
@@ -99,15 +99,21 @@ const setDesktopSidebarCollapsed = (collapsed) => {
 
     appShell.classList.toggle('is-collapsed', collapsed);
     document.documentElement.dataset.sidebarCollapsed = String(collapsed);
-    desktopToggle?.setAttribute('aria-expanded', String(!collapsed));
-    desktopToggle?.setAttribute('aria-label', collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral');
-    desktopToggle?.classList.toggle('is-active', collapsed);
+    const toggle = document.querySelector('[data-sidebar-toggle]');
+    toggle?.setAttribute('aria-expanded', String(!collapsed));
+    toggle?.setAttribute('aria-label', collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral');
+    toggle?.classList.toggle('is-active', collapsed);
 };
 
 const initiallyCollapsed = readPresentationState(SIDEBAR_STORAGE_KEY) === 'true';
 setDesktopSidebarCollapsed(initiallyCollapsed);
 
-desktopToggle?.addEventListener('click', () => {
+document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target?.closest('[data-sidebar-toggle]')) {
+        return;
+    }
+
     const collapsed = !appShell?.classList.contains('is-collapsed');
     setDesktopSidebarCollapsed(collapsed);
     writePresentationState(SIDEBAR_STORAGE_KEY, String(collapsed));
@@ -134,7 +140,7 @@ const openMobileDrawer = () => {
     mobileDrawer.setAttribute('aria-hidden', 'false');
     mobileDrawer.removeAttribute('inert');
     mobileDrawer.classList.add('is-open');
-    mobileOpen?.setAttribute('aria-expanded', 'true');
+    document.querySelector('[data-mobile-open]')?.setAttribute('aria-expanded', 'true');
     document.body.classList.add('drawer-open');
     document.body.style.overflow = 'hidden';
 
@@ -153,7 +159,7 @@ const closeMobileDrawer = ({ restoreFocus = true } = {}) => {
     mobileDrawer.setAttribute('inert', '');
     mobileBackdrop.hidden = true;
     mobileBackdrop.setAttribute('aria-hidden', 'true');
-    mobileOpen?.setAttribute('aria-expanded', 'false');
+    document.querySelector('[data-mobile-open]')?.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('drawer-open');
     document.body.style.removeProperty('overflow');
 
@@ -162,9 +168,16 @@ const closeMobileDrawer = ({ restoreFocus = true } = {}) => {
     }
 };
 
-mobileOpen?.addEventListener('click', openMobileDrawer);
-mobileCloseButtons.forEach((button) => {
-    button.addEventListener('click', () => closeMobileDrawer());
+document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('[data-mobile-open]')) {
+        openMobileDrawer();
+        return;
+    }
+
+    if (target?.closest('[data-mobile-close]')) {
+        closeMobileDrawer();
+    }
 });
 
 document.addEventListener('keydown', (event) => {
