@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\BillingDocument;
-use App\Models\BillingImport;
 use App\Models\BillingRecord;
 use App\Models\User;
 use DOMDocument;
@@ -14,11 +13,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
-use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
+use PhpOffice\PhpSpreadsheet\Worksheet\Drawing;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
-use PhpOffice\PhpSpreadsheet\Writer\Pdf\Dompdf;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
@@ -27,13 +26,27 @@ class BillingDocumentService
 {
     private const OFFICE_NUMBER_PREFIX = '20603000030000L/DSGAL/';
 
-    public function __construct(private readonly BillingVehicleCatalogService $vehicleCatalog) {}
+    public function __construct(
+        private readonly BillingVehicleCatalogService $vehicleCatalog,
+        private readonly BillingOfficePdfRenderer $officePdfRenderer,
+    ) {}
 
     /**
      * @param  list<int>  $recordIds
+     * @param  array{
+     *     elaboration_date: string,
+     *     invoice_number: string,
+     *     invoice_date: string,
+     *     applicant: string,
+     *     manual_odometer: string
+     * }|null  $requestDetails
      */
-    public function generate(string $documentType, array $recordIds, User $user): BillingDocument
-    {
+    public function generate(
+        string $documentType,
+        array $recordIds,
+        User $user,
+        ?array $requestDetails = null,
+    ): BillingDocument {
         $records = BillingRecord::query()
             ->with('workOrder')
             ->whereIn('id', $recordIds)
@@ -71,57 +84,41 @@ class BillingDocumentService
             ]);
         }
 
-        $template = BillingImport::query()
-            ->where('status', 'completed')
-            ->latest('id')
-            ->first();
+        if ($documentType === 'solicitud') {
+            if ($requestDetails === null) {
+                throw ValidationException::withMessages([
+                    'request_details' => 'Captura los datos requeridos para generar la solicitud de servicio.',
+                ]);
+            }
 
-        if (! $template || ! Storage::disk('local')->exists($template->source_path)) {
-            throw ValidationException::withMessages([
-                'template' => 'Primero importa un libro de facturación válido para usar sus formatos oficiales.',
-            ]);
+            $requestRecord = $records->first();
+            if (! $requestRecord) {
+                throw ValidationException::withMessages([
+                    'billing_record_ids' => 'Selecciona un registro para generar la solicitud.',
+                ]);
+            }
+
+            $requestRecord->fill($requestDetails);
         }
 
         Storage::disk('local')->makeDirectory('facturacion/tmp');
-        $temporaryWorkbookPath = 'facturacion/tmp/'.Str::uuid().'.xlsm';
         $temporaryPdfPath = 'facturacion/tmp/'.Str::uuid().'.pdf';
-        $temporaryWorkbook = Storage::disk('local')->path($temporaryWorkbookPath);
         $temporaryPdf = Storage::disk('local')->path($temporaryPdfPath);
 
         try {
-            $lastRow = $documentType === 'oficio' ? 3 + $records->count() : 116;
-            $sheetName = $documentType === 'oficio' ? 'OFICIO' : 'SOLICITUD';
-            $this->createSanitizedWorkbookCopy(
-                Storage::disk('local')->path($template->source_path),
-                $temporaryWorkbook,
-                $sheetName,
-                $lastRow,
-            );
-
-            $reader = IOFactory::createReaderForFile($temporaryWorkbook);
-            $reader->setLoadSheetsOnly([$sheetName]);
-            $reader->setReadDataOnly(false);
-            $spreadsheet = $reader->load($temporaryWorkbook);
-
-            try {
-                $sheet = $spreadsheet->getSheetByName($sheetName);
-                if (! $sheet) {
-                    throw new RuntimeException("No se pudo cargar la hoja {$sheetName} de la plantilla.");
+            if ($documentType === 'solicitud') {
+                $requestRecord = $records->first();
+                if (! $requestRecord) {
+                    throw new RuntimeException('No se encontró el registro seleccionado para generar la solicitud.');
                 }
 
-                $this->replaceCachedFormulas($sheet);
-                if ($documentType === 'oficio') {
-                    $this->populateOfficeSheet($sheet, $records);
-                } else {
-                    $this->populateRequestSheet($sheet, $records->first(), $officeSequence);
-                }
-
-                $writer = new Dompdf($spreadsheet);
-                $writer->setSheetIndex(0);
-                $writer->setPreCalculateFormulas(false);
-                $writer->save($temporaryPdf);
-            } finally {
-                $spreadsheet->disconnectWorksheets();
+                $this->renderRequestPdf($requestRecord, $temporaryPdf);
+            } else {
+                $this->renderOfficePdf(
+                    $temporaryPdf,
+                    $records,
+                    $officeSequence,
+                );
             }
 
             $pdfContents = file_get_contents($temporaryPdf);
@@ -133,13 +130,101 @@ class BillingDocumentService
                 $documentType,
                 $officeSequence,
                 $records,
-                $template,
                 $user,
                 $pdfContents,
+                $requestDetails,
             );
         } finally {
-            Storage::disk('local')->delete([$temporaryWorkbookPath, $temporaryPdfPath]);
+            Storage::disk('local')->delete($temporaryPdfPath);
         }
+    }
+
+    /**
+     * @param  Collection<int, BillingRecord>  $records
+     */
+    private function renderOfficePdf(
+        string $temporaryPdf,
+        Collection $records,
+        string $officeSequence,
+    ): void {
+        $pdfContents = $this->officePdfRenderer->render($records, $officeSequence);
+        if (file_put_contents($temporaryPdf, $pdfContents) === false) {
+            throw new RuntimeException('No se pudo guardar el PDF del oficio.');
+        }
+    }
+
+    private function renderRequestPdf(BillingRecord $record, string $temporaryPdf): void
+    {
+        $workOrder = $record->workOrder;
+        if (! $workOrder) {
+            throw new RuntimeException('No se encontró la orden de trabajo para generar la solicitud.');
+        }
+
+        $logoPath = public_path('escudos.png');
+        $logoContents = file_get_contents($logoPath);
+        if ($logoContents === false) {
+            throw new RuntimeException('No se pudo leer el archivo público de escudos para la solicitud.');
+        }
+
+        $descriptionLines = array_filter([
+            trim((string) $record->concept),
+            trim((string) $record->invoice_description),
+            trim((string) $workOrder->repair_detail),
+        ], fn (string $line): bool => $line !== '');
+
+        $html = view('billing.documents.request', [
+            'logoDataUri' => 'data:image/png;base64,'.base64_encode($logoContents),
+            'elaborationDate' => $this->formatRequestElaborationDate($record->elaboration_date),
+            'invoiceDate' => $this->formatRequestInvoiceDate($record->invoice_date),
+            'requestNumber' => $workOrder->request_number ?: ($record->folio ?? ''),
+            'record' => $record,
+            'workOrder' => $workOrder,
+            'serviceDescription' => implode("\n", array_unique($descriptionLines)),
+            'repairAmount' => $this->formatRequestAmount($workOrder->repair_amount),
+            'verificationAmount' => $this->formatRequestAmount($workOrder->verification_amount),
+            'totalAmount' => $this->formatRequestAmount($workOrder->total_amount),
+            'authorizedProvider' => $workOrder->vendor_name ?: $workOrder->workshop_name,
+        ])->render();
+
+        $pdf = new \Dompdf\Dompdf;
+        $pdf->setPaper('letter', 'portrait');
+        $pdf->loadHtml($html, 'UTF-8');
+        $pdf->render();
+        if (file_put_contents($temporaryPdf, $pdf->output()) === false) {
+            throw new RuntimeException('No se pudo guardar el PDF de la solicitud.');
+        }
+    }
+
+    private function formatRequestElaborationDate(?string $date): string
+    {
+        if ($date === null || trim($date) === '') {
+            return '';
+        }
+
+        return Carbon::parse($date)->locale('es')->translatedFormat('d \d\e F \d\e Y');
+    }
+
+    private function formatRequestInvoiceDate(?string $date): string
+    {
+        if ($date === null || trim($date) === '') {
+            return '';
+        }
+
+        return Carbon::parse($date)->format('d/m/Y');
+    }
+
+    private function formatRequestAmount(?string $amount): string
+    {
+        if ($amount === null || trim($amount) === '') {
+            return '';
+        }
+
+        $normalizedAmount = str_replace(',', '', trim($amount));
+        if (! is_numeric($normalizedAmount)) {
+            return trim($amount);
+        }
+
+        return '$ '.number_format((float) $normalizedAmount, 2, '.', ',');
     }
 
     /**
@@ -149,9 +234,9 @@ class BillingDocumentService
         string $documentType,
         string $officeSequence,
         Collection $records,
-        BillingImport $template,
         User $user,
         string $pdfContents,
+        ?array $requestDetails,
     ): BillingDocument {
         $year = (int) now()->year;
         $officeNumber = self::OFFICE_NUMBER_PREFIX.$officeSequence.'/'.$year;
@@ -162,9 +247,9 @@ class BillingDocumentService
                 $documentType,
                 $officeSequence,
                 $records,
-                $template,
                 $user,
                 $pdfContents,
+                $requestDetails,
                 $year,
                 $officeNumber,
                 &$storedPath,
@@ -174,6 +259,21 @@ class BillingDocumentService
                     ->orderBy('id')
                     ->lockForUpdate()
                     ->get(['id']);
+
+                if ($requestDetails !== null) {
+                    $recordId = $records->first()?->getKey();
+                    if ($recordId === null) {
+                        throw new RuntimeException('No se encontró el registro para guardar los datos de la solicitud.');
+                    }
+
+                    $record = BillingRecord::query()
+                        ->whereKey($recordId)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+                    $record->fill($requestDetails);
+                    $record->setAttribute('updated_by', $user->getKey());
+                    $record->save();
+                }
 
                 $version = (int) BillingDocument::query()
                     ->where('document_type', $documentType)
@@ -189,7 +289,7 @@ class BillingDocumentService
                 }
 
                 $document = BillingDocument::create([
-                    'template_import_id' => $template->id,
+                    'template_import_id' => null,
                     'generated_by' => $user->id,
                     'document_type' => $documentType,
                     'office_sequence' => $officeSequence,
@@ -230,6 +330,7 @@ class BillingDocumentService
             throw new RuntimeException('No se pudo abrir la copia temporal de la plantilla.');
         }
 
+        $archiveOpen = true;
         $temporaryXmlPath = dirname($temporaryPath).DIRECTORY_SEPARATOR.Str::uuid().'.xml';
         try {
             $worksheetParts = $this->worksheetParts($archive);
@@ -242,24 +343,46 @@ class BillingDocumentService
             }
 
             $lastColumn = $sheetName === 'OFICIO' ? 'AG' : 'N';
-            $archive->close();
+            $archiveClosed = $archive->close();
+            $archiveOpen = false;
+            if (! $archiveClosed) {
+                throw new RuntimeException('No se pudo cerrar la copia temporal de la plantilla.');
+            }
+
             $this->writeSanitizedWorksheet(
                 $sourcePath,
                 $worksheetPath,
                 $temporaryXmlPath,
-                'A1:'.$lastColumn.$lastRow,
+                $lastColumn,
                 $lastRow,
             );
 
-            if ($archive->open($temporaryPath) !== true) {
+            $sanitizedArchive = new ZipArchive;
+            if ($sanitizedArchive->open($temporaryPath) !== true) {
                 throw new RuntimeException('No se pudo reabrir la copia temporal de la plantilla.');
             }
 
-            if (! $archive->addFile($temporaryXmlPath, $worksheetPath)) {
-                throw new RuntimeException('No se pudo guardar la copia optimizada de la plantilla.');
+            $sanitizedArchiveOpen = true;
+            try {
+                if (! $sanitizedArchive->addFile($temporaryXmlPath, $worksheetPath)) {
+                    throw new RuntimeException('No se pudo guardar la copia optimizada de la plantilla.');
+                }
+
+                $archiveClosed = $sanitizedArchive->close();
+                $sanitizedArchiveOpen = false;
+                if (! $archiveClosed) {
+                    throw new RuntimeException('No se pudo finalizar la copia optimizada de la plantilla.');
+                }
+            } finally {
+                if ($sanitizedArchiveOpen) {
+                    $sanitizedArchive->close();
+                }
             }
         } finally {
-            $archive->close();
+            if ($archiveOpen) {
+                $archive->close();
+            }
+
             if (is_file($temporaryXmlPath)) {
                 unlink($temporaryXmlPath);
             }
@@ -270,9 +393,10 @@ class BillingDocumentService
         string $sourcePath,
         string $worksheetPath,
         string $temporaryXmlPath,
-        string $dimension,
+        string $lastColumn,
         int $lastRow,
     ): void {
+        $lastColumnIndex = Coordinate::columnIndexFromString($lastColumn);
         $sourceUri = 'zip://'.str_replace('\\', '/', $sourcePath).'#'.$worksheetPath;
         $reader = new \XMLReader;
         if (! $reader->open($sourceUri, null, LIBXML_NONET | LIBXML_COMPACT)) {
@@ -286,13 +410,13 @@ class BillingDocumentService
         }
 
         $writer->startDocument('1.0', 'UTF-8', 'yes');
-        $skippedRowDepth = null;
+        $skippedElementDepth = null;
 
         try {
             while ($reader->read()) {
-                if ($skippedRowDepth !== null) {
-                    if ($reader->nodeType === \XMLReader::END_ELEMENT && $reader->depth === $skippedRowDepth) {
-                        $skippedRowDepth = null;
+                if ($skippedElementDepth !== null) {
+                    if ($reader->nodeType === \XMLReader::END_ELEMENT && $reader->depth === $skippedElementDepth) {
+                        $skippedElementDepth = null;
                     }
 
                     continue;
@@ -302,16 +426,26 @@ class BillingDocumentService
                     preg_match('/\br="(\d+)"/', $reader->readOuterXML(), $rowMatch);
                     $rowNumber = (int) ($rowMatch[1] ?? 0);
                     if ($rowNumber > $lastRow) {
-                        $skippedRowDepth = $reader->isEmptyElement ? null : $reader->depth;
+                        $skippedElementDepth = $reader->isEmptyElement ? null : $reader->depth;
 
                         continue;
                     }
                 }
 
+                if (
+                    $reader->nodeType === \XMLReader::ELEMENT
+                    && $reader->localName === 'col'
+                    && (int) $reader->getAttribute('min') > $lastColumnIndex
+                ) {
+                    $skippedElementDepth = $reader->isEmptyElement ? null : $reader->depth;
+
+                    continue;
+                }
+
                 $dimensionOverride = $reader->nodeType === \XMLReader::ELEMENT && $reader->localName === 'dimension'
-                    ? $dimension
+                    ? 'A1:'.$lastColumn.$lastRow
                     : null;
-                $this->writeXmlNode($reader, $writer, $dimensionOverride);
+                $this->writeXmlNode($reader, $writer, $dimensionOverride, $lastColumnIndex);
             }
 
             $writer->endDocument();
@@ -322,10 +456,15 @@ class BillingDocumentService
         }
     }
 
-    private function writeXmlNode(\XMLReader $reader, \XMLWriter $writer, ?string $dimensionOverride = null): void
-    {
+    private function writeXmlNode(
+        \XMLReader $reader,
+        \XMLWriter $writer,
+        ?string $dimensionOverride = null,
+        ?int $maxColumnIndex = null,
+    ): void {
         switch ($reader->nodeType) {
             case \XMLReader::ELEMENT:
+                $elementName = $reader->localName;
                 $writer->startElement($reader->name);
 
                 if ($reader->hasAttributes) {
@@ -333,7 +472,9 @@ class BillingDocumentService
                     do {
                         $value = $dimensionOverride !== null && $reader->name === 'ref'
                             ? $dimensionOverride
-                            : $reader->value;
+                            : ($elementName === 'col' && $reader->name === 'max' && $maxColumnIndex !== null
+                                ? (string) min((int) $reader->value, $maxColumnIndex)
+                                : $reader->value);
                         $writer->writeAttribute($reader->name, $value);
                     } while ($reader->moveToNextAttribute());
                     $reader->moveToElement();
@@ -358,7 +499,7 @@ class BillingDocumentService
                 break;
             case \XMLReader::WHITESPACE:
             case \XMLReader::SIGNIFICANT_WHITESPACE:
-                $writer->writeWhitespace($reader->value);
+                $writer->text($reader->value);
 
                 break;
             case \XMLReader::COMMENT:
@@ -438,6 +579,89 @@ class BillingDocumentService
     }
 
     /**
+     * @param  list<string>  $temporaryImagePaths
+     */
+    private function optimizeDrawingImagesForPdf(Worksheet $sheet, array &$temporaryImagePaths): void
+    {
+        foreach ($sheet->getDrawingCollection() as $drawing) {
+            if (! $drawing instanceof Drawing) {
+                continue;
+            }
+
+            $displayWidth = $drawing->getWidth();
+            $displayHeight = $drawing->getHeight();
+            if ($displayWidth < 1 || $displayHeight < 1) {
+                continue;
+            }
+
+            $imageContents = file_get_contents($drawing->getPath());
+            if ($imageContents === false) {
+                throw new RuntimeException('No se pudo leer una imagen de la plantilla del documento.');
+            }
+
+            $imageSize = getimagesizefromstring($imageContents);
+            if ($imageSize === false) {
+                throw new RuntimeException('Una imagen de la plantilla del documento no tiene un formato válido.');
+            }
+
+            if ($imageSize[0] <= $displayWidth && $imageSize[1] <= $displayHeight) {
+                continue;
+            }
+
+            $sourceImage = imagecreatefromstring($imageContents);
+            if ($sourceImage === false) {
+                throw new RuntimeException('No se pudo preparar una imagen de la plantilla para el PDF.');
+            }
+
+            $resizedImage = imagecreatetruecolor($displayWidth, $displayHeight);
+            if ($resizedImage === false) {
+                unset($sourceImage);
+
+                throw new RuntimeException('No se pudo reservar memoria para optimizar una imagen del PDF.');
+            }
+
+            try {
+                if (! imagealphablending($resizedImage, false) || ! imagesavealpha($resizedImage, true)) {
+                    throw new RuntimeException('No se pudo preservar la transparencia de una imagen del PDF.');
+                }
+
+                $transparent = imagecolorallocatealpha($resizedImage, 0, 0, 0, 127);
+                if (
+                    $transparent === false
+                    || ! imagefilledrectangle($resizedImage, 0, 0, $displayWidth, $displayHeight, $transparent)
+                    || ! imagecopyresampled(
+                        $resizedImage,
+                        $sourceImage,
+                        0,
+                        0,
+                        0,
+                        0,
+                        $displayWidth,
+                        $displayHeight,
+                        $imageSize[0],
+                        $imageSize[1],
+                    )
+                ) {
+                    throw new RuntimeException('No se pudo redimensionar una imagen de la plantilla del PDF.');
+                }
+
+                $temporaryImagePath = 'facturacion/tmp/'.Str::uuid().'.png';
+                $temporaryImagePaths[] = $temporaryImagePath;
+                if (! imagepng($resizedImage, Storage::disk('local')->path($temporaryImagePath))) {
+                    throw new RuntimeException('No se pudo guardar una imagen optimizada para el PDF.');
+                }
+
+                $drawing->setPath(Storage::disk('local')->path($temporaryImagePath));
+                $drawing->setResizeProportional(false);
+                $drawing->setWidth($displayWidth);
+                $drawing->setHeight($displayHeight);
+            } finally {
+                unset($sourceImage, $resizedImage);
+            }
+        }
+    }
+
+    /**
      * @param  Collection<int, BillingRecord>  $records
      */
     private function populateOfficeSheet(Worksheet $sheet, Collection $records): void
@@ -484,64 +708,6 @@ class BillingDocumentService
             foreach ($values as $column => $value) {
                 $this->setCellValue($sheet, $column.$row, $value);
             }
-        }
-    }
-
-    private function populateRequestSheet(Worksheet $sheet, ?BillingRecord $record, string $officeSequence): void
-    {
-        if (! $record) {
-            throw new RuntimeException('No se encontró el registro seleccionado para generar la solicitud.');
-        }
-
-        $workOrder = $record->workOrder;
-        $values = [
-            'F6' => Date::PHPToExcel(now()),
-            'H6' => self::OFFICE_NUMBER_PREFIX.$officeSequence.'/'.now()->year,
-            'C10' => $workOrder->repair_type,
-            'G10' => $workOrder->request_number,
-            'C11' => $workOrder->work_order_number,
-            'C13' => $record->applicant ?? '',
-            'A17' => $workOrder->inventory_number,
-            'D17' => $workOrder->license_plate,
-            'E17' => $workOrder->make,
-            'F17' => $workOrder->line,
-            'G17' => $workOrder->model,
-            'D19' => $workOrder->serial_number,
-            'F19' => $workOrder->cylinders,
-            'G19' => $record->manual_odometer ?? $workOrder->odometer,
-            'A23' => $workOrder->cost_center,
-            'D23' => $workOrder->repair_budget,
-            'G23' => $this->numericValue($workOrder->repair_amount),
-            'D24' => $workOrder->verification_budget,
-            'G24' => $this->numericValue($workOrder->verification_amount),
-            'G28' => $this->numericValue($workOrder->total_amount),
-            'F28' => $record->invoice_number,
-            'F29' => $this->excelDate($record->invoice_date),
-            'C30' => $workOrder->vendor_name,
-            'B40' => $record->reviewer_abbreviation,
-            'B42' => $record->validated_by,
-            'B98' => $record->folio,
-            'C98' => $record->folio === null ? null : now()->year.'/'.$record->folio,
-        ];
-
-        $descriptionLines = [];
-        if ($record->concept !== null && trim($record->concept) !== '') {
-            $descriptionLines[] = 'Concepto: '.trim($record->concept);
-        }
-        if ($record->invoice_description !== null && trim($record->invoice_description) !== '') {
-            $descriptionLines[] = 'Descripción: '.trim($record->invoice_description);
-        }
-        if ($descriptionLines !== []) {
-            $label = trim((string) $sheet->getCell('A28')->getValue());
-            $values['A28'] = implode("\n", array_filter([$label, ...$descriptionLines], fn (string $line): bool => $line !== ''));
-        }
-
-        foreach ($values as $coordinate => $value) {
-            $this->setCellValue($sheet, $coordinate, $value);
-        }
-
-        if ($descriptionLines !== []) {
-            $sheet->getStyle('A28')->getAlignment()->setWrapText(true);
         }
     }
 

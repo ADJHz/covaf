@@ -54,6 +54,13 @@ const attributeRows = ref([]);
 const catalogDialogError = ref("");
 const documentPreviewLoading = ref(false);
 const recordForm = reactive({});
+const requestForm = reactive({
+  elaboration_date: "",
+  invoice_number: "",
+  invoice_date: "",
+  applicant: "",
+  manual_odometer: "",
+});
 const entryForm = reactive({ catalog_key: "CC", code: "", label: "" });
 let importPollTimer = null;
 let loadController = null;
@@ -75,11 +82,18 @@ const totalRows = computed(() => pageData.value?.data?.total ?? 0);
 const recordPageCount = computed(() => availableRecordPage.value?.last_page ?? 1);
 const currentRecordPage = computed(() => availableRecordPage.value?.current_page ?? 1);
 const totalAvailableRecords = computed(() => availableRecordPage.value?.total ?? 0);
+const requestDetailsComplete = computed(() =>
+  Object.values(requestForm).every((value) => value.trim() !== "")
+);
 const recordColumns = [
   { label: "FOLIO", value: (item) => item.folio || "—" },
   {
     label: "FECHA DE ELABORACIÓN",
-    value: (item) => formatDate(item.billing_record?.documents?.[0]?.created_at),
+    value: (item) =>
+      formatDate(
+        item.billing_record?.elaboration_date ||
+          item.billing_record?.documents?.[0]?.created_at
+      ),
   },
   {
     label: "TIPO DE REPARACIÓN",
@@ -684,23 +698,58 @@ async function saveRecord() {
   }
 }
 
-function toggleRecord(id) {
-  selectedRecords.value = selectedRecords.value.includes(id)
-    ? selectedRecords.value.filter((selectedId) => selectedId !== id)
-    : [...selectedRecords.value, id];
+function dateInputValue(value) {
+  if (typeof value !== "string") return "";
+  const date = value.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "";
+}
+
+function resetRequestForm(record = null) {
+  requestForm.elaboration_date = dateInputValue(record?.elaboration_date);
+  requestForm.invoice_number = record?.invoice_number || "";
+  requestForm.invoice_date = dateInputValue(record?.invoice_date);
+  requestForm.applicant = record?.applicant || "";
+  requestForm.manual_odometer = record?.manual_odometer || "";
+}
+
+function changeDocumentType() {
+  selectedRecords.value = [];
+  resetRequestForm();
+}
+
+function toggleRecord(id, record) {
+  if (selectedRecords.value.includes(id)) {
+    selectedRecords.value = selectedRecords.value.filter(
+      (selectedId) => selectedId !== id
+    );
+    if (documentType.value === "solicitud") resetRequestForm();
+    return;
+  }
+
+  selectedRecords.value =
+    documentType.value === "solicitud"
+      ? [id]
+      : [...selectedRecords.value, id];
+  if (documentType.value === "solicitud") resetRequestForm(record);
 }
 
 async function generateDocument() {
   if (!canGenerateDocuments.value || selectedRecords.value.length === 0) return;
+  if (documentType.value === "solicitud" && !requestDetailsComplete.value) return;
   saving.value = true;
   setMessage("");
   try {
-    const response = await request("/api/billing/documents", "POST", {
+    const payload = {
       document_type: documentType.value,
       billing_record_ids: selectedRecords.value,
-    });
+    };
+    if (documentType.value === "solicitud") {
+      Object.assign(payload, requestForm);
+    }
+    const response = await request("/api/billing/documents", "POST", payload);
     previewDocument.value = response.data;
     selectedRecords.value = [];
+    resetRequestForm();
     await load();
     setMessage("El PDF quedó guardado en el historial protegido.", "success");
   } catch (exception) {
@@ -1369,6 +1418,7 @@ onBeforeUnmount(() => {
             Tipo de documento
             <select
               v-model="documentType"
+              @change="changeDocumentType"
               class="min-w-56 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="oficio">Oficio</option>
@@ -1378,7 +1428,12 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="inline-flex items-center gap-2 rounded-lg bg-institution px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
-            :disabled="!canGenerateDocuments || saving || !selectedRecords.length"
+            :disabled="
+              !canGenerateDocuments ||
+              saving ||
+              !selectedRecords.length ||
+              (documentType === 'solicitud' && !requestDetailsComplete)
+            "
             @click="generateDocument"
           >
             <BillingSpinner v-if="saving" label="Generando el documento" />
@@ -1396,6 +1451,59 @@ onBeforeUnmount(() => {
         >
           Tu cuenta no tiene permiso para generar documentos.
         </p>
+        <div
+          v-if="documentType === 'solicitud' && selectedRecords.length"
+          class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <label class="grid gap-1 text-sm font-semibold">
+            Fecha de Elaboración
+            <input
+              v-model="requestForm.elaboration_date"
+              type="date"
+              required
+              class="rounded-lg border border-slate-300 px-3 py-2 font-normal dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
+          <label class="grid gap-1 text-sm font-semibold">
+            Factura
+            <input
+              v-model="requestForm.invoice_number"
+              type="text"
+              maxlength="120"
+              required
+              class="rounded-lg border border-slate-300 px-3 py-2 font-normal dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
+          <label class="grid gap-1 text-sm font-semibold">
+            Fecha Factura
+            <input
+              v-model="requestForm.invoice_date"
+              type="date"
+              required
+              class="rounded-lg border border-slate-300 px-3 py-2 font-normal dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
+          <label class="grid gap-1 text-sm font-semibold">
+            Solicitante
+            <input
+              v-model="requestForm.applicant"
+              type="text"
+              maxlength="500"
+              required
+              class="rounded-lg border border-slate-300 px-3 py-2 font-normal dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
+          <label class="grid gap-1 text-sm font-semibold">
+            Kilometraje
+            <input
+              v-model="requestForm.manual_odometer"
+              type="text"
+              maxlength="80"
+              required
+              class="rounded-lg border border-slate-300 px-3 py-2 font-normal dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
+        </div>
       </div>
 
       <section
@@ -1467,7 +1575,7 @@ onBeforeUnmount(() => {
                       !selectedRecords.includes(record.id))
                   "
                   :aria-label="`Seleccionar ${recordLabel(record)}`"
-                  @change="toggleRecord(record.id)"
+                  @change="toggleRecord(record.id, record)"
                 />
               </td>
               <td class="p-3">{{ record.work_order?.work_order_number || "—" }}</td>

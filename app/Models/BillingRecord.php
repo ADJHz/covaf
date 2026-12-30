@@ -14,6 +14,7 @@ class BillingRecord extends Model
         'updated_by',
         'folio',
         'office_sequence',
+        'elaboration_date',
         'invoice_number',
         'invoice_date',
         'applicant',

@@ -11,9 +11,7 @@ use App\Models\BillingWorkOrder;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
-use App\Services\BillingDocumentService;
 use App\Services\BillingImportService;
-use App\Services\BillingVehicleCatalogService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
@@ -859,7 +857,7 @@ class BillingModuleTest extends TestCase
         $this->assertDatabaseCount('billing_catalog_items', 1);
     }
 
-    public function test_document_generation_uses_manual_sequence_and_keeps_each_pdf_version_private(): void
+    public function test_office_generation_without_workbook_template_keeps_each_pdf_version_private(): void
     {
         Storage::fake('local');
         $user = $this->userWithBillingPermissions([
@@ -868,23 +866,15 @@ class BillingModuleTest extends TestCase
             'billing.documents.view',
             'billing.documents.generate',
         ]);
-        $sourcePath = 'facturacion/imports/template.xlsx';
-        Storage::disk('local')->put($sourcePath, $this->templateWorkbook());
-        $templateHash = hash('sha256', Storage::disk('local')->get($sourcePath));
-        $template = BillingImport::create([
-            'user_id' => $user->id,
-            'file_name' => 'plantilla.xlsx',
-            'source_path' => $sourcePath,
-            'status' => 'completed',
-        ]);
         $workOrder = BillingWorkOrder::create([
-            'import_id' => $template->id,
             'source_row' => 2,
             'source_hash' => hash('sha256', 'document-test'),
             'work_order_number' => 'OT-123',
             'request_number' => 'SOL-456',
             'license_plate' => 'ABC123',
             'repair_type' => 'CORRECTIVO',
+            'cost_center' => 'CENTRO DE CONTROL',
+            'vendor_name' => 'TALLER DEMO',
             'repair_amount' => '100.00',
             'verification_amount' => '0.00',
             'total_amount' => '100.00',
@@ -896,41 +886,210 @@ class BillingModuleTest extends TestCase
             'invoice_number' => 'FAC-789',
             'applicant' => 'Solicitante de prueba',
         ]);
+        $secondWorkOrder = BillingWorkOrder::create([
+            'source_row' => 3,
+            'source_hash' => hash('sha256', 'document-test-second-record'),
+            'work_order_number' => 'OT-456',
+            'license_plate' => 'XYZ789',
+            'repair_type' => 'PREVENTIVO',
+            'cost_center' => 'DIRECCIÓN DE SERVICIOS',
+            'vendor_name' => 'TALLER DOS',
+            'repair_amount' => '250.00',
+            'verification_amount' => '0.00',
+            'total_amount' => '250.00',
+        ]);
+        $secondRecord = BillingRecord::create([
+            'work_order_id' => $secondWorkOrder->id,
+            'created_by' => $user->id,
+            'office_sequence' => '8532',
+            'invoice_number' => 'FAC-790',
+        ]);
 
         $firstResponse = $this->actingAs($user)->postJson('/api/billing/documents', [
             'document_type' => 'oficio',
-            'billing_record_ids' => [$record->id],
+            'billing_record_ids' => [$record->id, $secondRecord->id],
         ]);
         $firstResponse->assertCreated()
             ->assertJsonPath('data.version', 1)
             ->assertJsonPath('data.office_sequence', '8532')
-            ->assertJsonPath('data.settings.office_number', '20603000030000L/DSGAL/8532/'.now()->year);
+            ->assertJsonPath('data.settings.office_number', '20603000030000L/DSGAL/8532/'.now()->year)
+            ->assertJsonPath('data.settings.record_count', 2)
+            ->assertJsonPath('data.template_import_id', null);
 
         $firstDocumentResponse = $firstResponse->json('data');
         $this->assertArrayNotHasKey('pdf_path', $firstDocumentResponse);
         $firstDocument = BillingDocument::query()->findOrFail($firstDocumentResponse['id']);
-        $this->assertNotSame($template->source_path, $firstDocument->pdf_path);
         Storage::disk('local')->assertExists($firstDocument->pdf_path);
-        $this->assertStringStartsWith('%PDF', Storage::disk('local')->get($firstDocument->pdf_path));
-        $this->assertSame($templateHash, hash('sha256', Storage::disk('local')->get($sourcePath)));
+        $pdfContents = Storage::disk('local')->get($firstDocument->pdf_path);
+        $this->assertStringStartsWith('%PDF', $pdfContents);
+        preg_match_all('/\/Type\s*\/Page\b/', $pdfContents, $pdfPages);
+        $this->assertCount(2, $pdfPages[0]);
 
         $secondResponse = $this->postJson('/api/billing/documents', [
             'document_type' => 'oficio',
-            'billing_record_ids' => [$record->id],
+            'billing_record_ids' => [$record->id, $secondRecord->id],
         ]);
         $secondResponse->assertCreated()->assertJsonPath('data.version', 2);
 
         $requestResponse = $this->postJson('/api/billing/documents', [
             'document_type' => 'solicitud',
             'billing_record_ids' => [$record->id],
+            'elaboration_date' => '2026-12-29',
+            'invoice_number' => 'FAC-SOL-456',
+            'invoice_date' => '2026-12-28',
+            'applicant' => 'Solicitante capturado',
+            'manual_odometer' => '125000',
         ]);
-        $requestResponse->assertCreated()->assertJsonPath('data.version', 1);
+        $requestResponse->assertCreated()
+            ->assertJsonPath('data.version', 1)
+            ->assertJsonPath('data.template_import_id', null);
         $requestDocument = BillingDocument::query()->findOrFail($requestResponse->json('data.id'));
         Storage::disk('local')->assertExists($requestDocument->pdf_path);
+        $this->assertDatabaseHas('billing_records', [
+            'id' => $record->id,
+            'elaboration_date' => '2026-12-29',
+            'invoice_number' => 'FAC-SOL-456',
+            'invoice_date' => '2026-12-28',
+            'applicant' => 'Solicitante capturado',
+            'manual_odometer' => '125000',
+        ]);
 
         $this->get('/api/billing/documents/'.$firstDocumentResponse['id'].'/pdf')
             ->assertOk()
             ->assertHeader('content-type', 'application/pdf');
+    }
+
+    public function test_request_generation_without_workbook_template_accepts_invoice_with_spaces(): void
+    {
+        Storage::fake('local');
+
+        $user = $this->userWithBillingPermissions([
+            'billing.view',
+            'billing.documents.generate',
+        ]);
+        $workOrder = BillingWorkOrder::create([
+            'source_row' => 2,
+            'source_hash' => hash('sha256', 'request-configured-template'),
+            'work_order_number' => 'OT-REQ-699',
+            'request_number' => 'SOL-699',
+            'repair_type' => 'CORRECTIVO',
+            'inventory_number' => '660879',
+            'license_plate' => '04171',
+            'make' => 'FORD',
+            'line' => 'F-150',
+            'model' => '2010',
+            'serial_number' => '1FTMF1CW7AKB677',
+            'cylinders' => '8',
+            'odometer' => '125000',
+            'cost_center' => 'DIRECCION GENERAL DE PREVENCION Y REINSERCION SOCIAL',
+            'repair_budget' => '12345678901234567890',
+            'verification_budget' => '98765432109876543210',
+            'repair_amount' => '49735.00',
+            'verification_amount' => '0.00',
+            'total_amount' => '49735.00',
+            'vendor_name' => 'CMK MOTORS',
+        ]);
+        $record = BillingRecord::create([
+            'work_order_id' => $workOrder->id,
+            'office_sequence' => '8532',
+        ]);
+
+        $response = $this->actingAs($user)->postJson('/api/billing/documents', [
+            'document_type' => 'solicitud',
+            'billing_record_ids' => [$record->id],
+            'elaboration_date' => '2026-12-29',
+            'invoice_number' => 'A 699',
+            'invoice_date' => '2026-12-28',
+            'applicant' => 'Solicitante capturado',
+            'manual_odometer' => '125000',
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('data.template_import_id', null);
+        $this->assertDatabaseHas('billing_records', [
+            'id' => $record->id,
+            'invoice_number' => 'A 699',
+        ]);
+        $document = BillingDocument::query()->findOrFail($response->json('data.id'));
+        $this->assertNull($document->template_import_id);
+        Storage::disk('local')->assertExists($document->pdf_path);
+        $pdfContents = Storage::disk('local')->get($document->pdf_path);
+        $this->assertStringStartsWith('%PDF', $pdfContents);
+        preg_match_all('/\/Type\s*\/Page\b/', $pdfContents, $pdfPages);
+        $this->assertCount(1, $pdfPages[0]);
+    }
+
+    public function test_service_request_requires_all_capture_fields_before_generation(): void
+    {
+        $user = $this->userWithBillingPermissions([
+            'billing.view',
+            'billing.documents.generate',
+        ]);
+        $workOrder = BillingWorkOrder::create([
+            'source_row' => 2,
+            'source_hash' => hash('sha256', 'request-required-fields'),
+            'work_order_number' => 'OT-REQ-123',
+        ]);
+        $record = BillingRecord::create([
+            'work_order_id' => $workOrder->id,
+            'office_sequence' => '8532',
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/billing/documents', [
+                'document_type' => 'solicitud',
+                'billing_record_ids' => [$record->id],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors([
+                'elaboration_date',
+                'invoice_number',
+                'invoice_date',
+                'applicant',
+                'manual_odometer',
+            ]);
+
+        $this->assertDatabaseCount('billing_documents', 0);
+        $this->assertDatabaseHas('billing_records', [
+            'id' => $record->id,
+            'elaboration_date' => null,
+            'invoice_number' => null,
+            'invoice_date' => null,
+            'applicant' => null,
+            'manual_odometer' => null,
+        ]);
+    }
+
+    public function test_service_request_rejects_invalid_capture_dates(): void
+    {
+        $user = $this->userWithBillingPermissions([
+            'billing.view',
+            'billing.documents.generate',
+        ]);
+        $workOrder = BillingWorkOrder::create([
+            'source_row' => 2,
+            'source_hash' => hash('sha256', 'request-invalid-dates'),
+            'work_order_number' => 'OT-REQ-456',
+        ]);
+        $record = BillingRecord::create([
+            'work_order_id' => $workOrder->id,
+            'office_sequence' => '8532',
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/billing/documents', [
+                'document_type' => 'solicitud',
+                'billing_record_ids' => [$record->id],
+                'elaboration_date' => '2026-12-29',
+                'invoice_number' => 'FAC-SOL-456',
+                'invoice_date' => 'no-es-fecha',
+                'applicant' => 'Solicitante capturado',
+                'manual_odometer' => '125000',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('invoice_date');
+
+        $this->assertDatabaseCount('billing_documents', 0);
     }
 
     public function test_non_numeric_manual_sequence_cannot_generate_an_office_number(): void
@@ -956,36 +1115,6 @@ class BillingModuleTest extends TestCase
             ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('billing_record_ids');
-    }
-
-    public function test_request_sheet_appends_saved_concept_and_description_below_its_label(): void
-    {
-        $spreadsheet = new Spreadsheet;
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->mergeCells('A28:E28');
-        $sheet->setCellValue('A28', 'CONCEPTO Y DESCRIPCIÓN DETALLADO SEGÚN FACTURA No:');
-
-        $record = new BillingRecord([
-            'concept' => 'Cambio de balatas',
-            'invoice_description' => 'Incluye refacciones y mano de obra.',
-        ]);
-        $record->setRelation('workOrder', new BillingWorkOrder);
-
-        $method = new \ReflectionMethod(BillingDocumentService::class, 'populateRequestSheet');
-        $method->invoke(
-            new BillingDocumentService(new BillingVehicleCatalogService),
-            $sheet,
-            $record,
-            '8532',
-        );
-
-        $this->assertSame(
-            "CONCEPTO Y DESCRIPCIÓN DETALLADO SEGÚN FACTURA No:\nConcepto: Cambio de balatas\nDescripción: Incluye refacciones y mano de obra.",
-            $sheet->getCell('A28')->getValue(),
-        );
-        $this->assertTrue($sheet->getStyle('A28')->getAlignment()->getWrapText());
-
-        $spreadsheet->disconnectWorksheets();
     }
 
     private function userWithBillingPermissions(array $slugs = ['billing.view', 'billing.import']): User

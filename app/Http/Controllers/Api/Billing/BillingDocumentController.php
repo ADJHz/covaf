@@ -46,14 +46,37 @@ class BillingDocumentController extends Controller
             'document_type' => ['required', 'string', Rule::in(['oficio', 'solicitud'])],
             'billing_record_ids' => ['required', 'array', 'min:1', 'max:100'],
             'billing_record_ids.*' => ['required', 'integer', 'distinct', 'exists:billing_records,id'],
+            'elaboration_date' => ['exclude_unless:document_type,solicitud', 'required', 'date_format:Y-m-d'],
+            'invoice_number' => ['exclude_unless:document_type,solicitud', 'required', 'string', 'max:120'],
+            'invoice_date' => ['exclude_unless:document_type,solicitud', 'required', 'date_format:Y-m-d'],
+            'applicant' => ['exclude_unless:document_type,solicitud', 'required', 'string', 'max:500'],
+            'manual_odometer' => ['exclude_unless:document_type,solicitud', 'required', 'string', 'max:80'],
+        ], [
+            'elaboration_date.required' => 'Captura la Fecha de Elaboración.',
+            'elaboration_date.date_format' => 'La Fecha de Elaboración no tiene un formato válido.',
+            'invoice_number.required' => 'Captura la Factura.',
+            'invoice_date.required' => 'Captura la Fecha Factura.',
+            'invoice_date.date_format' => 'La Fecha Factura no tiene un formato válido.',
+            'applicant.required' => 'Captura el Solicitante.',
+            'manual_odometer.required' => 'Captura el Kilometraje.',
         ]);
         $user = $request->user();
         abort_unless($user instanceof User, 401);
 
+        $requestDetails = $validated['document_type'] === 'solicitud'
+            ? [
+                'elaboration_date' => $validated['elaboration_date'],
+                'invoice_number' => $validated['invoice_number'],
+                'invoice_date' => $validated['invoice_date'],
+                'applicant' => $validated['applicant'],
+                'manual_odometer' => $validated['manual_odometer'],
+            ]
+            : null;
         $document = $documents->generate(
             $validated['document_type'],
             $validated['billing_record_ids'],
             $user,
+            $requestDetails,
         );
         $audit->log(
             'billing.document.generated',

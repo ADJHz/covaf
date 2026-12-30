@@ -33,6 +33,7 @@ class BillingWorkOrderController extends Controller
                     'work_order_id',
                     'folio',
                     'office_sequence',
+                    'elaboration_date',
                     'invoice_number',
                     'invoice_date',
                     'applicant',
