@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import BillingPagination from "../components/BillingPagination.vue";
 import BillingSpinner from "../components/BillingSpinner.vue";
+import OficioVisualEditor from "../components/OficioVisualEditor.vue";
 import { cachedGet, invalidateGetCache } from "../api";
 
 const props = defineProps({
@@ -46,6 +47,13 @@ const importFile = ref(null);
 const selectedRecords = ref([]);
 const documentType = ref("oficio");
 const previewDocument = ref(null);
+const officeDraft = ref(null);
+const officeDraftPage = ref(null);
+const officeDraftContent = ref(null);
+const officeEditorOpen = ref(false);
+const officeEditorSaving = ref(false);
+const officeEditorSaveStatus = ref("saved");
+const officeEditorSavedSnapshot = ref("");
 const editCatalogEntry = ref(null);
 const catalogDialogOpen = ref(false);
 const editWorkOrder = ref(null);
@@ -68,8 +76,10 @@ let loadRequestId = 0;
 let importDetailsController = null;
 let importDetailsRequestId = 0;
 let nextAttributeRowId = 0;
+let officeEditorSaveTimer = null;
 
 const rows = computed(() => pageData.value?.data?.data ?? []);
+const officeDrafts = computed(() => officeDraftPage.value?.data ?? []);
 const availableRecordPage = ref(null);
 const availableRecords = computed(() => availableRecordPage.value?.data ?? []);
 const catalogAttributes = computed(() => {
@@ -84,6 +94,9 @@ const currentRecordPage = computed(() => availableRecordPage.value?.current_page
 const totalAvailableRecords = computed(() => availableRecordPage.value?.total ?? 0);
 const requestDetailsComplete = computed(() =>
   Object.values(requestForm).every((value) => value.trim() !== "")
+);
+const officeEditorDirty = computed(() =>
+  JSON.stringify(officeDraftContent.value) !== officeEditorSavedSnapshot.value
 );
 const recordColumns = [
   { label: "FOLIO", value: (item) => item.folio || "—" },
@@ -267,6 +280,7 @@ async function load() {
     } else if (props.page === "documents") {
       const requests = [
         request(`/api/billing/documents?page=${pageNumber.value}`, "GET", null, { signal }),
+        request("/api/billing/documents/drafts?per_page=20", "GET", null, { signal }),
         canViewBilling.value
           ? request(
               `/api/billing/records?${queryString(
@@ -280,9 +294,10 @@ async function load() {
             )
           : Promise.resolve(null),
       ];
-      const [documentResponse, recordResponse] = await Promise.all(requests);
+      const [documentResponse, draftResponse, recordResponse] = await Promise.all(requests);
       if (requestId !== loadRequestId) return;
       pageData.value = documentResponse;
+      officeDraftPage.value = draftResponse.data;
       availableRecordPage.value = recordResponse?.data ?? null;
     }
   } catch (exception) {
@@ -759,6 +774,161 @@ async function generateDocument() {
   }
 }
 
+function openOfficeDraft(draft) {
+  officeDraft.value = draft;
+  officeDraftContent.value = draft.content;
+  officeEditorSavedSnapshot.value = JSON.stringify(draft.content);
+  officeEditorSaveStatus.value = "saved";
+  officeEditorOpen.value = true;
+  selectedRecords.value = [];
+}
+
+async function createOfficeDraft() {
+  if (!canGenerateDocuments.value || selectedRecords.value.length === 0 || officeEditorSaving.value) {
+    return;
+  }
+
+  officeEditorSaving.value = true;
+  setMessage("");
+  try {
+    const response = await request("/api/billing/documents/drafts", "POST", {
+      billing_record_ids: selectedRecords.value,
+    });
+    openOfficeDraft(response.data);
+  } catch (exception) {
+    setMessage(exception.message || "No se pudo abrir el editor del oficio.");
+  } finally {
+    officeEditorSaving.value = false;
+  }
+}
+
+async function editOfficeDocument(documentId) {
+  if (!canGenerateDocuments.value || officeEditorSaving.value) return;
+
+  officeEditorSaving.value = true;
+  setMessage("");
+  try {
+    const response = await request(
+      `/api/billing/documents/${documentId}/draft`,
+      "POST"
+    );
+    openOfficeDraft(response.data);
+  } catch (exception) {
+    setMessage(exception.message || "No se pudo abrir la versión para edición.");
+  } finally {
+    officeEditorSaving.value = false;
+  }
+}
+
+async function resumeOfficeDraft(draftId) {
+  if (!canGenerateDocuments.value || officeEditorSaving.value) return;
+
+  officeEditorSaving.value = true;
+  setMessage("");
+  try {
+    const response = await request(`/api/billing/documents/drafts/${draftId}`);
+    openOfficeDraft(response.data);
+  } catch (exception) {
+    setMessage(exception.message || "No se pudo reabrir el borrador del oficio.");
+  } finally {
+    officeEditorSaving.value = false;
+  }
+}
+
+async function saveOfficeDraft(content = officeDraftContent.value) {
+  if (!officeDraft.value || !content || officeEditorSaving.value) return false;
+
+  const submittedContent = JSON.parse(JSON.stringify(content));
+  const submittedSnapshot = JSON.stringify(submittedContent);
+  let documentChangedDuringSave = false;
+  officeEditorSaving.value = true;
+  officeEditorSaveStatus.value = "saving";
+  setMessage("");
+  try {
+    const response = await request(
+      `/api/billing/documents/drafts/${officeDraft.value.id}`,
+      "PUT",
+      { content: submittedContent }
+    );
+    officeDraft.value = response.data;
+    const savedContent = response.data.content ?? submittedContent;
+    officeEditorSavedSnapshot.value = JSON.stringify(savedContent);
+    if (JSON.stringify(officeDraftContent.value) === submittedSnapshot) {
+      officeDraftContent.value = savedContent;
+      officeEditorSaveStatus.value = "saved";
+    } else {
+      officeEditorSaveStatus.value = "unsaved";
+      documentChangedDuringSave = true;
+    }
+    return true;
+  } catch (exception) {
+    officeEditorSaveStatus.value = "unsaved";
+    setMessage(exception.message || "No se pudo guardar el borrador del oficio.");
+    return false;
+  } finally {
+    officeEditorSaving.value = false;
+    if (documentChangedDuringSave && officeEditorOpen.value) {
+      window.clearTimeout(officeEditorSaveTimer);
+      officeEditorSaveTimer = window.setTimeout(() => {
+        void saveOfficeDraft();
+      }, 900);
+    }
+  }
+}
+
+async function publishOfficeDraft(content) {
+  if (!officeDraft.value || officeEditorSaving.value) return;
+
+  setMessage("");
+  window.clearTimeout(officeEditorSaveTimer);
+  if (JSON.stringify(content) !== officeEditorSavedSnapshot.value) {
+    officeDraftContent.value = content;
+    if (!(await saveOfficeDraft(content))) return;
+  }
+
+  officeEditorSaving.value = true;
+  officeEditorSaveStatus.value = "saving";
+  try {
+    const response = await request(
+      `/api/billing/documents/drafts/${officeDraft.value.id}/publish`,
+      "POST"
+    );
+    previewDocument.value = response.data;
+    officeEditorOpen.value = false;
+    officeDraft.value = null;
+    officeDraftContent.value = null;
+    officeEditorSavedSnapshot.value = "";
+    await load();
+    setMessage("El oficio se publicó y quedó guardado como una nueva versión.", "success");
+  } catch (exception) {
+    officeEditorSaveStatus.value = "unsaved";
+    setMessage(exception.message || "No se pudo publicar el oficio.");
+  } finally {
+    officeEditorSaving.value = false;
+  }
+}
+
+async function closeOfficeEditor() {
+  window.clearTimeout(officeEditorSaveTimer);
+  if (officeEditorDirty.value && !(await saveOfficeDraft())) return;
+  officeEditorOpen.value = false;
+  await load();
+}
+
+watch(
+  officeDraftContent,
+  () => {
+    if (!officeEditorOpen.value || !officeEditorDirty.value) return;
+
+    officeEditorSaveStatus.value = "unsaved";
+    window.clearTimeout(officeEditorSaveTimer);
+    officeEditorSaveTimer = window.setTimeout(() => {
+      void saveOfficeDraft();
+    }, 900);
+  },
+  { deep: true }
+);
+
 function openDocument(document) {
   previewDocument.value = document;
   documentPreviewLoading.value = true;
@@ -776,6 +946,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearInterval(importPollTimer);
+  window.clearTimeout(officeEditorSaveTimer);
   loadRequestId += 1;
   importDetailsRequestId += 1;
   loadController?.abort();
@@ -1426,17 +1597,32 @@ onBeforeUnmount(() => {
             </select>
           </label>
           <button
+            v-if="documentType === 'oficio'"
+            type="button"
+            class="inline-flex items-center gap-2 rounded-lg bg-institution px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+            :disabled="
+              !canGenerateDocuments ||
+              officeEditorSaving ||
+              !selectedRecords.length
+            "
+            @click="createOfficeDraft"
+          >
+            <BillingSpinner v-if="officeEditorSaving" label="Abriendo el editor del oficio" />
+            {{ officeEditorSaving ? "Abriendo…" : "Editar OFICIO" }}
+          </button>
+          <button
+            v-else
             type="button"
             class="inline-flex items-center gap-2 rounded-lg bg-institution px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
             :disabled="
               !canGenerateDocuments ||
               saving ||
               !selectedRecords.length ||
-              (documentType === 'solicitud' && !requestDetailsComplete)
+              !requestDetailsComplete
             "
             @click="generateDocument"
           >
-            <BillingSpinner v-if="saving" label="Generando el documento" />
+            <BillingSpinner v-if="saving" label="Generando la solicitud" />
             {{ saving ? "Generando…" : "Generar PDF" }}
           </button>
         </div>
@@ -1505,6 +1691,64 @@ onBeforeUnmount(() => {
           </label>
         </div>
       </div>
+
+      <section
+        class="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+      >
+        <h2 class="border-b border-slate-100 px-5 py-4 text-lg font-bold dark:border-slate-800">
+          Borradores editables
+        </h2>
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[600px] text-left text-sm">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950">
+              <tr>
+                <th class="p-3">OFICIO</th>
+                <th class="p-3">Registros</th>
+                <th class="p-3">Último guardado</th>
+                <th class="p-3">Origen</th>
+                <th class="p-3">Acción</th>
+              </tr>
+            </thead>
+            <tbody v-if="loading">
+              <tr v-for="row in 2" :key="`draft-${row}`" class="border-t border-slate-100 dark:border-slate-800">
+                <td v-for="column in 5" :key="column" class="p-3">
+                  <span class="block h-4 animate-pulse rounded bg-slate-200 dark:bg-slate-700"></span>
+                </td>
+              </tr>
+            </tbody>
+            <tbody v-else>
+              <tr
+                v-for="draft in officeDrafts"
+                :key="draft.id"
+                class="border-t border-slate-100 dark:border-slate-800"
+              >
+                <td class="p-3">{{ draft.office_sequence }}/{{ draft.document_year }}</td>
+                <td class="p-3">{{ draft.records_count }}</td>
+                <td class="p-3">{{ formatDate(draft.updated_at) }}</td>
+                <td class="p-3">
+                  {{ draft.source_document ? `Versión ${draft.source_document.version}` : "Nuevo oficio" }}
+                </td>
+                <td class="p-3">
+                  <button
+                    v-if="canGenerateDocuments"
+                    type="button"
+                    class="font-semibold text-institution disabled:opacity-50"
+                    :disabled="officeEditorSaving"
+                    @click="resumeOfficeDraft(draft.id)"
+                  >
+                    Reabrir editor
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="!officeDrafts.length">
+                <td colspan="5" class="p-6 text-center text-slate-500">
+                  No hay borradores editables guardados.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section
         class="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
@@ -1659,13 +1903,20 @@ onBeforeUnmount(() => {
               <td class="p-3">v{{ document.version }}</td>
               <td class="p-3">{{ document.user?.name || "—" }}</td>
               <td class="p-3">{{ formatDate(document.created_at) }}</td>
-              <td class="flex gap-3 p-3">
+              <td class="flex flex-wrap gap-3 p-3">
                 <button
                   type="button"
                   class="font-semibold text-institution"
                   @click="openDocument(document)"
                 >
                   Vista previa</button
+                ><button
+                  v-if="document.document_type === 'oficio' && canGenerateDocuments"
+                  type="button"
+                  class="font-semibold text-institution"
+                  @click="editOfficeDocument(document.id)"
+                >
+                  Editar</button
                 ><a
                   :href="`/api/billing/documents/${document.id}/download`"
                   class="font-semibold text-institution"
@@ -1923,6 +2174,26 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </form>
+    </div>
+
+    <div
+      v-if="officeEditorOpen"
+      class="fixed inset-0 z-[70] bg-slate-950/70 p-2 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Editor visual del oficio"
+    >
+      <OficioVisualEditor
+        v-model="officeDraftContent"
+        class="h-full"
+        :saving="officeEditorSaving"
+        :is-dirty="officeEditorDirty"
+        :save-status="officeEditorSaveStatus"
+        :save-error="error"
+        @save="saveOfficeDraft"
+        @publish="publishOfficeDraft"
+        @close="closeOfficeEditor"
+      />
     </div>
 
     <div

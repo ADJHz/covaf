@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Billing;
 
 use App\Http\Controllers\Controller;
 use App\Models\BillingDocument;
+use App\Models\BillingDocumentDraft;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\BillingDocumentService;
@@ -35,6 +36,34 @@ class BillingDocumentController extends Controller
             ->paginate($validated['per_page'] ?? 20);
 
         return response()->json(['data' => $documents]);
+    }
+
+    public function indexDrafts(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        $drafts = BillingDocumentDraft::query()
+            ->select([
+                'id',
+                'user_id',
+                'source_document_id',
+                'office_sequence',
+                'document_year',
+                'created_at',
+                'updated_at',
+            ])
+            ->where('user_id', $user->id)
+            ->with('sourceDocument:id,version')
+            ->withCount('records')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->paginate($validated['per_page'] ?? 20);
+
+        return response()->json(['data' => $drafts]);
     }
 
     public function store(
@@ -87,6 +116,74 @@ class BillingDocumentController extends Controller
         );
 
         return response()->json(['data' => $document->load('user:id,name')], 201);
+    }
+
+    public function storeDraft(Request $request, BillingDocumentService $documents): JsonResponse
+    {
+        $validated = $request->validate([
+            'billing_record_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'billing_record_ids.*' => ['required', 'integer', 'distinct', 'exists:billing_records,id'],
+        ]);
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        $draft = $documents->createDraft($validated['billing_record_ids'], $user);
+
+        return response()->json(['data' => $draft->only(['id', 'content'])], 201);
+    }
+
+    public function showDraft(Request $request, int $draft, BillingDocumentService $documents): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        $ownedDraft = $documents->ownedDraft($draft, $user);
+
+        return response()->json(['data' => $ownedDraft->only(['id', 'content'])]);
+    }
+
+    public function updateDraft(Request $request, int $draft, BillingDocumentService $documents): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $content = $request->input('content', $request->all());
+
+        $updatedDraft = $documents->updateDraft($draft, $user, $content);
+
+        return response()->json(['data' => $updatedDraft->only(['id', 'content'])]);
+    }
+
+    public function publishDraft(
+        Request $request,
+        int $draft,
+        BillingDocumentService $documents,
+        ActivityLogger $audit,
+    ): JsonResponse {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $document = $documents->publishDraft($draft, $user);
+        $audit->log(
+            'billing.document.generated',
+            $document,
+            null,
+            $document->only(['document_type', 'office_sequence', 'document_year', 'version']),
+            $request,
+        );
+
+        return response()->json(['data' => $document->load('user:id,name')], 201);
+    }
+
+    public function createDraftFromDocument(
+        Request $request,
+        BillingDocument $billingDocument,
+        BillingDocumentService $documents,
+    ): JsonResponse {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        $draft = $documents->createDraftFromDocument($billingDocument, $user);
+
+        return response()->json(['data' => $draft->only(['id', 'content'])], 201);
     }
 
     public function pdf(BillingDocument $billingDocument): BinaryFileResponse

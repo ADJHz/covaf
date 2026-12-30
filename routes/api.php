@@ -73,7 +73,13 @@ Route::prefix('billing')->middleware(['web', 'auth', 'active', 'throttle:intrane
     Route::put('work-orders/{billingWorkOrder}/record', [BillingRecordController::class, 'store'])->middleware('permission:billing.records.manage');
 
     Route::get('documents', [BillingDocumentController::class, 'index'])->middleware('permission:billing.documents.view');
+    Route::get('documents/drafts', [BillingDocumentController::class, 'indexDrafts'])->middleware('permission:billing.documents.view');
     Route::post('documents', [BillingDocumentController::class, 'store'])->middleware('permission:billing.documents.generate');
+    Route::post('documents/drafts', [BillingDocumentController::class, 'storeDraft'])->middleware('permission:billing.documents.generate');
+    Route::get('documents/drafts/{draft}', [BillingDocumentController::class, 'showDraft'])->middleware('permission:billing.documents.view');
+    Route::put('documents/drafts/{draft}', [BillingDocumentController::class, 'updateDraft'])->middleware('permission:billing.documents.generate');
+    Route::post('documents/drafts/{draft}/publish', [BillingDocumentController::class, 'publishDraft'])->middleware('permission:billing.documents.generate');
+    Route::post('documents/{billingDocument}/draft', [BillingDocumentController::class, 'createDraftFromDocument'])->middleware('permission:billing.documents.generate');
     Route::get('documents/{billingDocument}/pdf', [BillingDocumentController::class, 'pdf'])->middleware('permission:billing.documents.view');
     Route::get('documents/{billingDocument}/download', [BillingDocumentController::class, 'download'])->middleware('permission:billing.documents.view');
 });

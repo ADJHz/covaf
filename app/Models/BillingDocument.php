@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
-#[Hidden(['pdf_path'])]
+#[Hidden(['pdf_path', 'editor_content'])]
 class BillingDocument extends Model
 {
     protected $fillable = [
@@ -20,6 +20,7 @@ class BillingDocument extends Model
         'status',
         'pdf_path',
         'settings',
+        'editor_content',
     ];
 
     protected function casts(): array
@@ -27,6 +28,7 @@ class BillingDocument extends Model
         return [
             'document_year' => 'integer',
             'settings' => 'array',
+            'editor_content' => 'array',
         ];
     }
 

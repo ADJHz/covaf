@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\ImportBillingWorkbook;
 use App\Models\BillingCatalogItem;
 use App\Models\BillingDocument;
+use App\Models\BillingDocumentDraft;
 use App\Models\BillingImport;
 use App\Models\BillingRecord;
 use App\Models\BillingWorkOrder;
@@ -12,6 +13,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\BillingImportService;
+use App\Services\BillingPdfStylesheetManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
@@ -959,6 +961,437 @@ class BillingModuleTest extends TestCase
             ->assertHeader('content-type', 'application/pdf');
     }
 
+    public function test_user_can_create_retrieve_and_save_an_owned_office_draft(): void
+    {
+        $unprivilegedUser = User::factory()->create(['active' => true]);
+        $this->actingAs($unprivilegedUser)
+            ->postJson('/api/billing/documents/drafts', ['billing_record_ids' => [1]])
+            ->assertForbidden();
+
+        $user = $this->userWithBillingPermissions([
+            'billing.documents.view',
+            'billing.documents.generate',
+        ]);
+        $record = $this->createEditorBillingRecord('draft-create', 'TALLER DEMO', 'CENTRO DEMO');
+
+        $createResponse = $this->actingAs($user)->postJson('/api/billing/documents/drafts', [
+            'billing_record_ids' => [$record->id],
+        ]);
+        $createResponse->assertCreated()
+            ->assertJsonPath('data.content.schema_version', 1);
+        $this->assertSame(['id', 'content'], array_keys($createResponse->json('data')));
+        $draftId = $createResponse->json('data.id');
+        $content = $createResponse->json('data.content');
+        $this->assertSame('image', $content['elements'][0]['type']);
+        $this->assertDatabaseHas('billing_document_draft_records', [
+            'billing_document_draft_id' => $draftId,
+            'billing_record_id' => $record->id,
+        ]);
+
+        $this->actingAs($user)
+            ->getJson('/api/billing/documents/drafts')
+            ->assertOk()
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.data.0.id', $draftId)
+            ->assertJsonMissingPath('data.data.0.content');
+
+        $otherUser = User::factory()->create(['active' => true]);
+        $otherUser->roles()->attach($user->roles()->firstOrFail());
+        $this->actingAs($otherUser)
+            ->getJson('/api/billing/documents/drafts')
+            ->assertOk()
+            ->assertJsonPath('data.total', 0);
+
+        $this->actingAs($otherUser)
+            ->getJson("/api/billing/documents/drafts/{$draftId}")
+            ->assertNotFound();
+
+        $content['elements'][7]['content'] = 'Texto editado y guardado.';
+        $this->actingAs($user)
+            ->putJson("/api/billing/documents/drafts/{$draftId}", ['content' => $content])
+            ->assertOk()
+            ->assertJsonPath('data.content.elements.7.content', 'Texto editado y guardado.');
+
+        $this->actingAs($user)
+            ->getJson("/api/billing/documents/drafts/{$draftId}")
+            ->assertOk()
+            ->assertJsonPath('data.content.elements.7.content', 'Texto editado y guardado.');
+        $this->assertSame($content, BillingDocumentDraft::query()->findOrFail($draftId)->content);
+    }
+
+    public function test_office_draft_rejects_html_and_out_of_bounds_elements(): void
+    {
+        $user = $this->userWithBillingPermissions(['billing.documents.generate']);
+        $record = $this->createEditorBillingRecord('draft-validation', 'TALLER DEMO', 'CENTRO DEMO');
+        $draftId = $this->actingAs($user)
+            ->postJson('/api/billing/documents/drafts', ['billing_record_ids' => [$record->id]])
+            ->assertCreated()
+            ->json('data.id');
+        $draft = BillingDocumentDraft::query()->findOrFail($draftId);
+        $content = $draft->content;
+        $content['schema_version'] = 2;
+
+        $this->actingAs($user)
+            ->putJson("/api/billing/documents/drafts/{$draftId}", ['content' => $content])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('schema_version');
+
+        $content = $draft->content;
+        $content['elements'][7]['content'] = '<script>alert(1)</script>';
+
+        $this->actingAs($user)
+            ->putJson("/api/billing/documents/drafts/{$draftId}", ['content' => $content])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('elements.7.content');
+
+        $content = $draft->content;
+        $content['elements'][7]['x'] = 214;
+
+        $this->actingAs($user)
+            ->putJson("/api/billing/documents/drafts/{$draftId}", ['content' => $content])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('elements.7');
+
+        $this->assertSame($draft->content, $draft->fresh()->content);
+    }
+
+    public function test_office_draft_rejects_malformed_element_lists_with_validation_errors(): void
+    {
+        $user = $this->userWithBillingPermissions(['billing.documents.generate']);
+        $record = $this->createEditorBillingRecord('draft-malformed', 'TALLER DEMO', 'CENTRO DEMO');
+        $draftId = $this->actingAs($user)
+            ->postJson('/api/billing/documents/drafts', ['billing_record_ids' => [$record->id]])
+            ->assertCreated()
+            ->json('data.id');
+        $draft = BillingDocumentDraft::query()->findOrFail($draftId);
+        $content = $draft->content;
+        $content['elements'] = 'invalid';
+
+        $this->putJson("/api/billing/documents/drafts/{$draftId}", ['content' => $content])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('elements');
+
+        $this->assertSame($draft->content, $draft->fresh()->content);
+    }
+
+    public function test_office_draft_accepts_detail_tables_with_more_than_one_hundred_rows(): void
+    {
+        $user = $this->userWithBillingPermissions(['billing.documents.generate']);
+        $records = collect(range(1, 51))
+            ->map(fn (int $index): BillingRecord => $this->createEditorBillingRecord(
+                "draft-large-{$index}",
+                'TALLER ÚNICO',
+                "CENTRO {$index}",
+            ));
+
+        $response = $this->actingAs($user)->postJson('/api/billing/documents/drafts', [
+            'billing_record_ids' => $records->pluck('id')->all(),
+        ]);
+
+        $response->assertCreated();
+        $detailTable = collect($response->json('data.content.elements'))
+            ->firstWhere('id', 'detail-table');
+        $this->assertCount(103, $detailTable['rows']);
+    }
+
+    public function test_office_draft_matches_holding_summary_and_compact_office_detail_layout(): void
+    {
+        $user = $this->userWithBillingPermissions(['billing.documents.generate']);
+        $records = collect(range(1, 5))
+            ->map(function (int $index): BillingRecord {
+                $record = $this->createEditorBillingRecord(
+                    "draft-holding-{$index}",
+                    'TALLER MECÁNICO',
+                    'SUBDIRECCIÓN OPERATIVA REGIONAL VALLE DE BRAVO',
+                );
+                $record->workOrder->update(['holding' => 'QUINTANA REYES PAULINA GABRIEL']);
+
+                return $record;
+            });
+
+        $response = $this->actingAs($user)->postJson('/api/billing/documents/drafts', [
+            'billing_record_ids' => $records->pluck('id')->all(),
+        ]);
+
+        $response->assertCreated();
+        $elements = collect($response->json('data.content.elements'));
+        $summaryTable = $elements->firstWhere('id', 'vendor-summary');
+        $detailTable = $elements->firstWhere('id', 'detail-table');
+        $annualSlogan = $elements->firstWhere('id', 'annual-slogan');
+        $officialArea = $elements->firstWhere('id', 'official-area');
+        $frontOfficeNumber = $elements->firstWhere('id', 'office-number');
+        $date = $elements->firstWhere('id', 'date');
+        $signoff = $elements->firstWhere('id', 'signoff');
+        $signatureName = $elements->firstWhere('id', 'signature-name');
+        $signatureRole = $elements->firstWhere('id', 'signature-role');
+        $ccLines = $elements->firstWhere('id', 'cc-lines');
+        $frontSequence = $elements->firstWhere('id', 'front-sequence');
+        $frontFooter = $elements->firstWhere('id', 'front-footer');
+        $frontBottomOrnament = $elements->firstWhere('id', 'front-bottom-ornament');
+        $officeNumber = $elements->firstWhere('id', 'detail-office-number');
+        $holding = $elements->firstWhere('id', 'detail-holding');
+        $defaultImages = $elements
+            ->filter(fn (array $element): bool => $element['type'] === 'image'
+                && in_array($element['asset'], ['oficio-watermark.png', 'adorno2.png'], true))
+            ->map(fn (array $element): array => [$element['id'], $element['page'], $element['asset']])
+            ->values()
+            ->all();
+
+        $this->assertSame(
+            ['Cantidad de Facturas', 'Razón Social', 'Importe', 'Importe'],
+            array_column($summaryTable['columns'], 'label'),
+        );
+        $this->assertSame([
+            ['detail-watermark', 2, 'oficio-watermark.png'],
+            ['detail-bottom-ornament', 2, 'adorno2.png'],
+            ['front-watermark', 1, 'oficio-watermark.png'],
+            ['front-bottom-ornament', 1, 'adorno2.png'],
+        ], $defaultImages);
+        $this->assertSame('Importe', $summaryTable['columns'][2]['header_group']);
+        $this->assertSame('Importe', $summaryTable['columns'][3]['header_group']);
+        $this->assertSame('"2026. Año del Humanismo Mexicano en el Estado de México".', $annualSlogan['content']);
+        $this->assertSame('center', $annualSlogan['style']['align']);
+        $this->assertSame(
+            'Oficialía Mayor'.PHP_EOL.'Dirección de Servicios Generales'.PHP_EOL.'y Apoyo Logístico',
+            $officialArea['content'],
+        );
+        $this->assertSame('right', $officialArea['style']['align']);
+        $this->assertSame('20603000030000L/DSGAL/ 8532/'.now()->year, $frontOfficeNumber['content']);
+        $this->assertSame('right', $frontOfficeNumber['style']['align']);
+        $this->assertSame('Toluca de Lerdo México a 29 de diciembre de 2026', $date['content']);
+        $this->assertSame('right', $date['style']['align']);
+        $this->assertSame('ATENTAMENTE', $signoff['content']);
+        $this->assertSame('left', $signoff['style']['align']);
+        $this->assertSame('Courier New', $signoff['style']['font_family']);
+        $this->assertSame(14, $signoff['x']);
+        $this->assertSame('JORGE F. FUENTES ZEPEDA', $signatureName['content']);
+        $this->assertSame(14, $signatureName['x']);
+        $this->assertSame(
+            'DIRECTOR DE SERVICIOS GENERALES'.PHP_EOL.'Y APOYO LOGÍSTICO',
+            $signatureRole['content'],
+        );
+        $this->assertSame(14, $signatureRole['x']);
+        $this->assertSame(
+            'C.c.p.- C. José Concepción Delgado Dávila.- Jefe del Departamento de Contabilidad.'
+                .PHP_EOL.'Archivo/Minutario'
+                .PHP_EOL.'JFFZ/GARH/BRLP/TMG/lfm*',
+            $ccLines['content'],
+        );
+        $this->assertSame(14, $ccLines['x']);
+        $this->assertSame(187, $ccLines['width']);
+        $this->assertSame('', $frontSequence['content']);
+        $this->assertSame(
+            'Calle 28 de Octubre s/n, Esq. Paseo Fidel Velázquez, Col. Vértice. C.P. 50150, Toluca, Estado de México.'
+                .PHP_EOL.'Tel.: 722 279 6200 Ext. 4069.',
+            $frontFooter['content'],
+        );
+        $this->assertSame(14, $frontBottomOrnament['x']);
+        $this->assertSame(187, $frontBottomOrnament['width']);
+        $this->assertCount(1, $summaryTable['rows']);
+        $this->assertSame(
+            [
+                '5',
+                'QUINTANA REYES PAULINA GABRIEL',
+                '$ 625.00',
+                '(SEISCIENTOS VEINTICINCO PESOS 00/100 M.N.)',
+            ],
+            $summaryTable['rows'][0]['cells'],
+        );
+        $this->assertSame('8532', $officeNumber['content']);
+        $this->assertSame('QUINTANA REYES PAULINA GABRIEL', $holding['content']);
+        $this->assertLessThan(80, $detailTable['height']);
+        $this->assertSame('', $detailTable['rows'][1]['cells'][0]);
+        $this->assertSame('', $detailTable['rows'][1]['cells'][1]);
+        $this->assertSame('Total SUBDIRECCIÓN OPERATIVA REGIONAL VALLE DE BRAVO', $detailTable['rows'][5]['cells'][0]);
+        $this->assertSame('Total general', $detailTable['rows'][6]['cells'][0]);
+    }
+
+    public function test_office_editor_merges_subtotal_and_general_total_labels_before_amount(): void
+    {
+        $user = $this->userWithBillingPermissions(['billing.documents.generate']);
+        $record = $this->createEditorBillingRecord(
+            'draft-total-row',
+            'TALLER DEMO',
+            'DIRECCION GENERAL DE PREVENCION Y REINSERCION SOCIAL',
+        );
+        $content = $this->actingAs($user)
+            ->postJson('/api/billing/documents/drafts', ['billing_record_ids' => [$record->id]])
+            ->assertCreated()
+            ->json('data.content');
+        $assets = array_fill_keys(
+            ['escudos.png', 'adorno1.png', 'adorno2.png', 'oficio-watermark.png'],
+            'data:image/png;base64,AA==',
+        );
+        $html = view('billing.documents.editor', [
+            'document' => $content,
+            'assets' => $assets,
+            'stylesheetDataUri' => app(BillingPdfStylesheetManager::class)->dataUri('editor'),
+        ])->render();
+        preg_match('/<tr class="subtotal">(.*?)<\/tr>/s', $html, $subtotalRow);
+        preg_match('/<tr class="general-total">(.*?)<\/tr>/s', $html, $totalRow);
+
+        $this->assertCount(2, $subtotalRow);
+        $this->assertStringContainsString('colspan="6"', $subtotalRow[1]);
+        $this->assertStringContainsString(
+            'Total DIRECCION GENERAL DE PREVENCION Y REINSERCION SOCIAL',
+            $subtotalRow[1],
+        );
+        $this->assertSame(3, preg_match_all('/<td\b/', $subtotalRow[1]));
+        $this->assertCount(2, $totalRow);
+        $this->assertStringContainsString('colspan="6"', $totalRow[1]);
+        $this->assertStringContainsString('Total general', $totalRow[1]);
+        $this->assertSame(3, preg_match_all('/<td\b/', $totalRow[1]));
+    }
+
+    public function test_office_draft_publishes_two_landscape_letter_pages(): void
+    {
+        Storage::fake('local');
+        $user = $this->userWithBillingPermissions([
+            'billing.documents.view',
+            'billing.documents.generate',
+        ]);
+        $record = $this->createEditorBillingRecord('draft-landscape', 'TALLER DEMO', 'CENTRO DEMO');
+        $draftId = $this->actingAs($user)
+            ->postJson('/api/billing/documents/drafts', ['billing_record_ids' => [$record->id]])
+            ->assertCreated()
+            ->json('data.id');
+        $content = [
+            'schema_version' => 1,
+            'page' => [
+                'width_mm' => 279.4,
+                'height_mm' => 215.9,
+                'orientation' => 'landscape',
+                'margins' => ['top' => 10, 'right' => 14, 'bottom' => 14, 'left' => 14],
+            ],
+            'elements' => [
+                [
+                    'id' => 'landscape-front',
+                    'type' => 'text',
+                    'page' => 1,
+                    'x' => 10,
+                    'y' => 10,
+                    'width' => 150,
+                    'height' => 12,
+                    'content' => 'OFICIO HORIZONTAL',
+                    'style' => [
+                        'font_family' => 'Arial',
+                        'font_size_pt' => 11,
+                        'color' => '#111111',
+                        'bold' => false,
+                        'italic' => false,
+                        'underline' => false,
+                        'align' => 'left',
+                        'line_height' => 1.15,
+                        'letter_spacing_pt' => 0,
+                    ],
+                ],
+                [
+                    'id' => 'landscape-back',
+                    'type' => 'text',
+                    'page' => 2,
+                    'x' => 10,
+                    'y' => 10,
+                    'width' => 150,
+                    'height' => 12,
+                    'content' => 'DETALLE HORIZONTAL',
+                    'style' => [
+                        'font_family' => 'Arial',
+                        'font_size_pt' => 11,
+                        'color' => '#111111',
+                        'bold' => false,
+                        'italic' => false,
+                        'underline' => false,
+                        'align' => 'left',
+                        'line_height' => 1.15,
+                        'letter_spacing_pt' => 0,
+                    ],
+                ],
+            ],
+        ];
+        $this->putJson("/api/billing/documents/drafts/{$draftId}", ['content' => $content])
+            ->assertOk()
+            ->assertJsonPath('data.content.page.orientation', 'landscape');
+
+        $publishResponse = $this->postJson("/api/billing/documents/drafts/{$draftId}/publish");
+        $publishResponse->assertCreated();
+        $document = BillingDocument::query()->findOrFail($publishResponse->json('data.id'));
+        $pdfContents = Storage::disk('local')->get($document->pdf_path);
+        preg_match_all('/\\/Type\\s*\\/Page\\b/', $pdfContents, $pdfPages);
+        preg_match(
+            '/\\/MediaBox\\s*\\[\\s*0(?:\\.0+)?\\s+0(?:\\.0+)?\\s+792(?:\\.0+)?\\s+612(?:\\.0+)?\\s*\\]/',
+            $pdfContents,
+            $pageSize,
+        );
+
+        $this->assertCount(2, $pdfPages[0]);
+        $this->assertNotEmpty($pageSize);
+    }
+
+    public function test_publishing_an_office_draft_stores_two_page_pdf_snapshot_and_allows_reediting(): void
+    {
+        Storage::fake('local');
+        $user = $this->userWithBillingPermissions([
+            'billing.documents.view',
+            'billing.documents.generate',
+        ]);
+        $record = $this->createEditorBillingRecord('draft-publish', 'TALLER DEMO', 'CENTRO DEMO');
+        $draftResponse = $this->actingAs($user)
+            ->postJson('/api/billing/documents/drafts', ['billing_record_ids' => [$record->id]])
+            ->assertCreated();
+        $draftId = $draftResponse->json('data.id');
+        $content = $draftResponse->json('data.content');
+        $content['elements'][7]['content'] = 'PÁRRAFO DE LA VERSIÓN PUBLICADA';
+        $this->putJson("/api/billing/documents/drafts/{$draftId}", ['content' => $content])->assertOk();
+
+        $publishResponse = $this->postJson("/api/billing/documents/drafts/{$draftId}/publish");
+        $publishResponse->assertCreated()->assertJsonPath('data.version', 1);
+        $document = BillingDocument::query()->findOrFail($publishResponse->json('data.id'));
+        Storage::disk('local')->assertExists($document->pdf_path);
+        $pdfContents = Storage::disk('local')->get($document->pdf_path);
+        $this->assertStringStartsWith('%PDF', $pdfContents);
+        preg_match_all('/\/Type\s*\/Page\b/', $pdfContents, $pdfPages);
+        $this->assertCount(2, $pdfPages[0]);
+        $this->assertSame($content, $document->editor_content);
+        $this->assertSame([$record->id], $document->records()->pluck('billing_records.id')->all());
+
+        $reeditResponse = $this->postJson("/api/billing/documents/{$document->id}/draft");
+        $reeditResponse->assertCreated()
+            ->assertJsonPath('data.content.elements.7.content', 'PÁRRAFO DE LA VERSIÓN PUBLICADA');
+        $this->assertSame(
+            $document->id,
+            BillingDocumentDraft::query()->findOrFail($reeditResponse->json('data.id'))->source_document_id,
+        );
+        $this->assertDatabaseCount('billing_documents', 1);
+    }
+
+    public function test_legacy_office_document_reediting_reconstructs_content_from_linked_records(): void
+    {
+        $user = $this->userWithBillingPermissions(['billing.documents.generate']);
+        $record = $this->createEditorBillingRecord('draft-legacy', 'TALLER LEGADO', 'CENTRO LEGADO');
+        $document = BillingDocument::create([
+            'document_type' => 'oficio',
+            'office_sequence' => '8532',
+            'document_year' => 2025,
+            'version' => 1,
+            'pdf_path' => 'facturacion/documentos/legacy.pdf',
+        ]);
+        $document->records()->attach($record);
+
+        $response = $this->actingAs($user)
+            ->postJson("/api/billing/documents/{$document->id}/draft");
+        $response->assertCreated()
+            ->assertJsonPath('data.content.schema_version', 1)
+            ->assertJsonPath('data.content.elements.7.content', 'DISTINGUIDA LICENCIADA:');
+        $this->assertSame(
+            $document->id,
+            BillingDocumentDraft::query()->findOrFail($response->json('data.id'))->source_document_id,
+        );
+        $this->assertDatabaseHas('billing_document_draft_records', [
+            'billing_document_draft_id' => $response->json('data.id'),
+            'billing_record_id' => $record->id,
+        ]);
+    }
+
     public function test_request_generation_without_workbook_template_accepts_invoice_with_spaces(): void
     {
         Storage::fake('local');
@@ -1133,6 +1566,29 @@ class BillingModuleTest extends TestCase
         $user->roles()->attach($role);
 
         return $user;
+    }
+
+    private function createEditorBillingRecord(string $source, string $vendor, string $costCenter): BillingRecord
+    {
+        $workOrder = BillingWorkOrder::create([
+            'source_row' => 2,
+            'source_hash' => hash('sha256', $source),
+            'work_order_number' => 'OT-'.$source,
+            'license_plate' => 'ABC123',
+            'vendor_name' => $vendor,
+            'cost_center' => $costCenter,
+            'repair_type' => 'CORRECTIVO',
+            'repair_amount' => '125.00',
+            'verification_amount' => '0.00',
+            'total_amount' => '125.00',
+        ]);
+
+        return BillingRecord::create([
+            'work_order_id' => $workOrder->id,
+            'office_sequence' => '8532',
+            'invoice_number' => 'FAC-'.$source,
+            'invoice_date' => '2026-12-29',
+        ]);
     }
 
     /**

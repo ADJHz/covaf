@@ -1,0 +1,91 @@
+@page {
+    margin: 0;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    color: #111111;
+    font-family: "DejaVu Sans", sans-serif;
+    margin: 0;
+    padding: 0;
+}
+
+.editor-page {
+    overflow: hidden;
+    page-break-after: always;
+    position: relative;
+}
+
+.editor-page--portrait {
+    height: 279.4mm;
+    width: 215.9mm;
+}
+
+.editor-page--landscape {
+    height: 215.9mm;
+    width: 279.4mm;
+}
+
+.editor-page:last-child {
+    page-break-after: auto;
+}
+
+.editor-text,
+.editor-image,
+.editor-table {
+    position: absolute;
+}
+
+.editor-text {
+    overflow: hidden;
+    white-space: pre-wrap;
+    z-index: 1;
+}
+
+.editor-image {
+    object-fit: contain;
+    z-index: 1;
+}
+
+.editor-image.watermark {
+    opacity: 0.1;
+    z-index: 0;
+}
+
+.editor-table {
+    border-collapse: collapse;
+    table-layout: fixed;
+    width: 100%;
+    z-index: 1;
+}
+
+.editor-table th,
+.editor-table td {
+    overflow-wrap: anywhere;
+    padding: 1mm;
+    vertical-align: middle;
+}
+
+.editor-table th {
+    text-align: center;
+}
+
+.editor-table.summary-table th,
+.editor-table.summary-table td {
+    text-align: center;
+    vertical-align: middle;
+}
+
+.editor-table .subtotal td {
+    border-top: 0.75pt solid #111111;
+    font-weight: bold;
+}
+
+.editor-table .general-total td {
+    background-color: #d9e2f3;
+    font-weight: bold;
+}

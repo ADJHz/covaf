@@ -7,13 +7,7 @@
 
         <title>@yield('title', config('app.name', 'COVAF'))</title>
 
-        <script>
-            (() => {
-                const savedTheme = localStorage.getItem('covaf.theme');
-                const theme = savedTheme === 'dark' ? 'dark' : 'light';
-                document.documentElement.dataset.theme = theme;
-            })();
-        </script>
+        <script src="{{ asset('js/theme-preload.js') }}"></script>
 
         @fonts
         @vite(['resources/css/app.css', 'resources/js/app.js'])
