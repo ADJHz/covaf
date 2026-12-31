@@ -6,6 +6,8 @@ const actions = [
     { value: '', label: 'Todas' },
     { value: 'auth.login', label: 'Inicio de sesión' },
     { value: 'auth.logout', label: 'Cierre de sesión' },
+    { value: 'billing.document.generated', label: 'Documento de facturación generado' },
+    { value: 'billing.document.downloaded', label: 'Documento de facturación descargado' },
     { value: 'user.created', label: 'Usuario creado' },
     { value: 'user.updated', label: 'Usuario actualizado' },
     { value: 'user.deleted', label: 'Usuario eliminado' },

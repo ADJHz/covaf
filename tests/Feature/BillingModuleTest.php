@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\ImportBillingWorkbook;
+use App\Models\AuditLog;
 use App\Models\BillingCatalogItem;
 use App\Models\BillingDocument;
 use App\Models\BillingDocumentDraft;
@@ -921,6 +922,12 @@ class BillingModuleTest extends TestCase
         $firstDocumentResponse = $firstResponse->json('data');
         $this->assertArrayNotHasKey('pdf_path', $firstDocumentResponse);
         $firstDocument = BillingDocument::query()->findOrFail($firstDocumentResponse['id']);
+        $officeGenerationLog = AuditLog::query()
+            ->where('action', 'billing.document.generated')
+            ->where('auditable_type', BillingDocument::class)
+            ->where('auditable_id', $firstDocument->id)
+            ->firstOrFail();
+        $this->assertSame('oficio', $officeGenerationLog->new_values['document_type']);
         Storage::disk('local')->assertExists($firstDocument->pdf_path);
         $pdfContents = Storage::disk('local')->get($firstDocument->pdf_path);
         $this->assertStringStartsWith('%PDF', $pdfContents);
@@ -946,6 +953,12 @@ class BillingModuleTest extends TestCase
             ->assertJsonPath('data.version', 1)
             ->assertJsonPath('data.template_import_id', null);
         $requestDocument = BillingDocument::query()->findOrFail($requestResponse->json('data.id'));
+        $requestGenerationLog = AuditLog::query()
+            ->where('action', 'billing.document.generated')
+            ->where('auditable_type', BillingDocument::class)
+            ->where('auditable_id', $requestDocument->id)
+            ->firstOrFail();
+        $this->assertSame('solicitud', $requestGenerationLog->new_values['document_type']);
         Storage::disk('local')->assertExists($requestDocument->pdf_path);
         $this->assertDatabaseHas('billing_records', [
             'id' => $record->id,
@@ -959,6 +972,39 @@ class BillingModuleTest extends TestCase
         $this->get('/api/billing/documents/'.$firstDocumentResponse['id'].'/pdf')
             ->assertOk()
             ->assertHeader('content-type', 'application/pdf');
+    }
+
+    public function test_downloading_office_and_request_pdfs_records_type_specific_audit_logs(): void
+    {
+        Storage::fake('local');
+        $user = $this->userWithBillingPermissions(['billing.documents.view']);
+
+        foreach (['oficio', 'solicitud'] as $documentType) {
+            $path = "facturacion/documentos/{$documentType}/audit-test.pdf";
+            Storage::disk('local')->put($path, '%PDF-1.4 test');
+            $document = BillingDocument::create([
+                'generated_by' => $user->id,
+                'document_type' => $documentType,
+                'office_sequence' => '8532',
+                'document_year' => 2026,
+                'version' => 1,
+                'status' => 'generated',
+                'pdf_path' => $path,
+                'settings' => [],
+            ]);
+
+            $this->actingAs($user)
+                ->get("/api/billing/documents/{$document->id}/download")
+                ->assertOk()
+                ->assertHeader('content-type', 'application/pdf');
+
+            $downloadLog = AuditLog::query()
+                ->where('action', 'billing.document.downloaded')
+                ->where('auditable_type', BillingDocument::class)
+                ->where('auditable_id', $document->id)
+                ->firstOrFail();
+            $this->assertSame($documentType, $downloadLog->new_values['document_type']);
+        }
     }
 
     public function test_user_can_create_retrieve_and_save_an_owned_office_draft(): void
@@ -1346,6 +1392,12 @@ class BillingModuleTest extends TestCase
         $publishResponse = $this->postJson("/api/billing/documents/drafts/{$draftId}/publish");
         $publishResponse->assertCreated()->assertJsonPath('data.version', 1);
         $document = BillingDocument::query()->findOrFail($publishResponse->json('data.id'));
+        $generationLog = AuditLog::query()
+            ->where('action', 'billing.document.generated')
+            ->where('auditable_type', BillingDocument::class)
+            ->where('auditable_id', $document->id)
+            ->firstOrFail();
+        $this->assertSame('oficio', $generationLog->new_values['document_type']);
         Storage::disk('local')->assertExists($document->pdf_path);
         $pdfContents = Storage::disk('local')->get($document->pdf_path);
         $this->assertStringStartsWith('%PDF', $pdfContents);

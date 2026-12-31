@@ -111,7 +111,7 @@ class BillingDocumentController extends Controller
             'billing.document.generated',
             $document,
             null,
-            $document->only(['document_type', 'office_sequence', 'document_year', 'version']),
+            $this->auditDocumentValues($document),
             $request,
         );
 
@@ -166,7 +166,7 @@ class BillingDocumentController extends Controller
             'billing.document.generated',
             $document,
             null,
-            $document->only(['document_type', 'office_sequence', 'document_year', 'version']),
+            $this->auditDocumentValues($document),
             $request,
         );
 
@@ -199,15 +199,34 @@ class BillingDocumentController extends Controller
         );
     }
 
-    public function download(BillingDocument $billingDocument): StreamedResponse
-    {
+    public function download(
+        Request $request,
+        BillingDocument $billingDocument,
+        ActivityLogger $audit,
+    ): StreamedResponse {
         abort_unless(Storage::disk('local')->exists($billingDocument->pdf_path), 404);
+
+        $audit->log(
+            'billing.document.downloaded',
+            $billingDocument,
+            null,
+            $this->auditDocumentValues($billingDocument),
+            $request,
+        );
 
         return Storage::disk('local')->download(
             $billingDocument->pdf_path,
             $this->fileName($billingDocument),
             ['Content-Type' => 'application/pdf'],
         );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function auditDocumentValues(BillingDocument $document): array
+    {
+        return $document->only(['document_type', 'office_sequence', 'document_year', 'version']);
     }
 
     private function fileName(BillingDocument $document): string

@@ -50,7 +50,7 @@
             <div id="billing-page-actions" class="min-h-10 min-w-32"></div>
         </header>
 
-        <div id="billing-page" class="min-h-64" data-page="{{ $page }}"
+        <div id="billing-page" class="{{ $page === 'documents' ? 'min-h-screen' : 'min-h-64' }}" data-page="{{ $page }}"
             data-can-view-billing="{{ auth()->user()->hasPermission('billing.view') ? 'true' : 'false' }}"
             data-can-import="{{ auth()->user()->hasPermission('billing.import') ? 'true' : 'false' }}"
             data-can-manage-catalogs="{{ auth()->user()->hasPermission('billing.catalogs.manage') ? 'true' : 'false' }}"

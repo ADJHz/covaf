@@ -1,9 +1,13 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import BillingPagination from "../components/BillingPagination.vue";
 import BillingSpinner from "../components/BillingSpinner.vue";
-import OficioVisualEditor from "../components/OficioVisualEditor.vue";
 import { cachedGet, invalidateGetCache } from "../api";
+
+const DOCUMENTS_PER_PAGE = 20;
+const AVAILABLE_RECORDS_PER_PAGE = 25;
+const loadOfficeVisualEditor = () => import("../components/OficioVisualEditor.vue");
+const OficioVisualEditor = defineAsyncComponent(loadOfficeVisualEditor);
 
 const props = defineProps({
   page: { type: String, required: true },
@@ -279,12 +283,22 @@ async function load() {
       pageData.value = response;
     } else if (props.page === "documents") {
       const requests = [
-        request(`/api/billing/documents?page=${pageNumber.value}`, "GET", null, { signal }),
-        request("/api/billing/documents/drafts?per_page=20", "GET", null, { signal }),
+        request(
+          `/api/billing/documents?page=${pageNumber.value}&per_page=${DOCUMENTS_PER_PAGE}`,
+          "GET",
+          null,
+          { signal }
+        ),
+        request(
+          `/api/billing/documents/drafts?per_page=${DOCUMENTS_PER_PAGE}`,
+          "GET",
+          null,
+          { signal }
+        ),
         canViewBilling.value
           ? request(
               `/api/billing/records?${queryString(
-                100,
+                AVAILABLE_RECORDS_PER_PAGE,
                 recordPageNumber.value,
                 documentSearch.value
               )}`,
@@ -791,9 +805,12 @@ async function createOfficeDraft() {
   officeEditorSaving.value = true;
   setMessage("");
   try {
-    const response = await request("/api/billing/documents/drafts", "POST", {
-      billing_record_ids: selectedRecords.value,
-    });
+    const [response] = await Promise.all([
+      request("/api/billing/documents/drafts", "POST", {
+        billing_record_ids: selectedRecords.value,
+      }),
+      loadOfficeVisualEditor(),
+    ]);
     openOfficeDraft(response.data);
   } catch (exception) {
     setMessage(exception.message || "No se pudo abrir el editor del oficio.");
@@ -808,10 +825,10 @@ async function editOfficeDocument(documentId) {
   officeEditorSaving.value = true;
   setMessage("");
   try {
-    const response = await request(
-      `/api/billing/documents/${documentId}/draft`,
-      "POST"
-    );
+    const [response] = await Promise.all([
+      request(`/api/billing/documents/${documentId}/draft`, "POST"),
+      loadOfficeVisualEditor(),
+    ]);
     openOfficeDraft(response.data);
   } catch (exception) {
     setMessage(exception.message || "No se pudo abrir la versión para edición.");
@@ -826,7 +843,10 @@ async function resumeOfficeDraft(draftId) {
   officeEditorSaving.value = true;
   setMessage("");
   try {
-    const response = await request(`/api/billing/documents/drafts/${draftId}`);
+    const [response] = await Promise.all([
+      request(`/api/billing/documents/drafts/${draftId}`),
+      loadOfficeVisualEditor(),
+    ]);
     openOfficeDraft(response.data);
   } catch (exception) {
     setMessage(exception.message || "No se pudo reabrir el borrador del oficio.");
@@ -1710,7 +1730,7 @@ onBeforeUnmount(() => {
               </tr>
             </thead>
             <tbody v-if="loading">
-              <tr v-for="row in 2" :key="`draft-${row}`" class="border-t border-slate-100 dark:border-slate-800">
+              <tr v-for="row in DOCUMENTS_PER_PAGE" :key="`draft-${row}`" class="border-t border-slate-100 dark:border-slate-800">
                 <td v-for="column in 5" :key="column" class="p-3">
                   <span class="block h-4 animate-pulse rounded bg-slate-200 dark:bg-slate-700"></span>
                 </td>
@@ -1789,7 +1809,7 @@ onBeforeUnmount(() => {
           </thead>
           <tbody v-if="loading">
             <tr
-              v-for="row in 5"
+              v-for="row in AVAILABLE_RECORDS_PER_PAGE"
               :key="row"
               aria-hidden="true"
               class="border-t border-slate-100 dark:border-slate-800"
@@ -1872,7 +1892,7 @@ onBeforeUnmount(() => {
           </thead>
           <tbody v-if="loading">
             <tr
-              v-for="row in 5"
+              v-for="row in DOCUMENTS_PER_PAGE"
               :key="row"
               aria-hidden="true"
               class="border-t border-slate-100 dark:border-slate-800"

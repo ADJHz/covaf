@@ -35,13 +35,42 @@ const actionLabels = {
     'permission.updated': 'Permiso actualizado',
     'permission.deleted': 'Permiso eliminado',
     'settings.updated': 'Configuración actualizada',
+    'billing.document.generated': 'Documento de facturación generado',
+    'billing.document.downloaded': 'Documento de facturación descargado',
 };
 
-function formatAction(action) {
+function formatAction(action, record) {
+    if (action === 'billing.document.generated' || action === 'billing.document.downloaded') {
+        const documentType = record?.new_values?.document_type;
+        const verb = action === 'billing.document.generated' ? 'generado' : 'descargado';
+
+        if (documentType === 'oficio') {
+            return `Oficio ${verb}`;
+        }
+        if (documentType === 'solicitud') {
+            return `Solicitud de facturación ${verb}`;
+        }
+    }
+
     return actionLabels[action] ?? action.replaceAll('.', ' ');
 }
 
 function formatDetail(record) {
+    if (record.action === 'billing.document.generated' || record.action === 'billing.document.downloaded') {
+        const isGenerated = record.action === 'billing.document.generated';
+        const documentType = record.new_values?.document_type;
+        const documentName = documentType === 'oficio'
+            ? 'el oficio'
+            : documentType === 'solicitud'
+                ? 'la solicitud de facturación'
+                : 'el documento de facturación';
+        const officeSequence = record.new_values?.office_sequence;
+        const reference = officeSequence ? ` con número ${officeSequence}` : '';
+        const verb = isGenerated ? 'generó' : 'descargó';
+
+        return `Se ${verb} ${documentName}${reference}.`;
+    }
+
     if (record.action === 'auth.login') {
         return 'El usuario inició sesión correctamente.';
     }
@@ -107,7 +136,7 @@ async function loadRecords(page = currentPage.value) {
             createdAt: record.created_at ?? '',
             date: record.created_at ? new Date(record.created_at).toLocaleString() : '',
             user: record.user?.name ?? 'Sistema',
-            actionLabel: formatAction(record.action),
+            actionLabel: formatAction(record.action, record),
             detail: formatDetail(record),
             ipAddress: record.ip_address ?? '',
             userAgent: record.user_agent ?? '',
