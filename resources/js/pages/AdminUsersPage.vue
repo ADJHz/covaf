@@ -168,7 +168,7 @@ async function save(payload) {
             <button type="button" class="rounded-lg bg-institution px-4 py-2 text-sm font-bold text-white" @click="edit()">Nuevo usuario</button>
         </div>
         <p v-if="error" class="rounded-lg bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{{ error }}</p>
-        <section class="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" :aria-busy="loading">
+        <section class="app-table-panel rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" :aria-busy="loading">
             <div class="border-b border-slate-100 p-4 dark:border-slate-800"><input v-model="search" type="search" placeholder="Buscar por nombre o correo" class="w-full max-w-md rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" @input="searchUsers"/></div>
             <p v-if="loading" class="sr-only" role="status">Cargando usuarios...</p>
             <TableSkeleton v-if="loading && !users.length" :rows="5"/>

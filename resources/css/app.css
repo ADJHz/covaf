@@ -1042,7 +1042,7 @@ html[data-theme="dark"] {
     --gold: #dfc36f;
     --gold-strong: #dfc36f;
     --surface: #17191d;
-    --canvas: #101216;
+    --canvas: #1b1e24;
     --border: #30343b;
     --text: #edf0f3;
     --text-muted: #f1f5f9;
@@ -1138,7 +1138,51 @@ html[data-theme="dark"] .icon-button:hover {
 }
 
 html[data-theme="dark"] .nav-link.is-active {
-    background: var(--institution-muted);
+    background: var(--gold);
+    color: #4d0e20;
+}
+
+.app-table-panel thead,
+.app-table-panel thead th {
+    background-color: var(--gold);
+    color: #4d0e20;
+}
+
+.app-table-panel thead {
+    border-bottom: 2px solid #5d1024;
+}
+
+.app-table-panel {
+    border-color: var(--gold);
+}
+
+html[data-theme="dark"] .app-table-panel {
+    background-color: #29252c;
+}
+
+html[data-theme="dark"] .app-table-panel .border-b {
+    border-color: #51434a;
+}
+
+html[data-theme="dark"] .app-table-panel thead {
+    border-bottom: 2px solid #5d1024;
+}
+
+html[data-theme="dark"] .app-table-panel tbody tr {
+    border-color: #44383e;
+}
+
+html[data-theme="dark"] .app-table-panel tbody tr:hover {
+    background-color: #393038;
+}
+
+html[data-theme="dark"] .app-table-panel input:not([type="checkbox"]) {
+    border-color: #51434a;
+    background-color: #211e24;
+}
+
+html[data-theme="dark"] .app-table-panel .animate-pulse {
+    background-color: #51434a;
 }
 
 html[data-theme="dark"] .welcome-hero,

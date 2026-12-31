@@ -188,7 +188,7 @@ onUnmounted(() => {
     <div class="grid gap-5">
         <div><p class="text-xs font-bold uppercase text-institution">Seguridad</p><h2 class="text-2xl font-bold dark:text-white">Auditoría</h2></div>
         <p v-if="error" class="rounded-lg bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{{ error }}</p>
-        <section class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" :aria-busy="loading">
+        <section class="app-table-panel rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" :aria-busy="loading">
             <AuditFilters :model-value="filters" @update:model-value="updateFilters"/>
             <p v-if="loading" class="sr-only" role="status">Cargando eventos de auditoría...</p>
             <TableSkeleton v-if="loading && !records.length" :rows="6" class="mt-5"/>

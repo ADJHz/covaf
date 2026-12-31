@@ -1245,7 +1245,7 @@ onBeforeUnmount(() => {
       </div>
 
       <section
-        class="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+        class="app-table-panel overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
       >
         <h2
           class="border-b border-slate-100 px-5 py-4 text-lg font-bold dark:border-slate-800"
@@ -1357,7 +1357,7 @@ onBeforeUnmount(() => {
       </p>
 
       <section
-        class="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+        class="app-table-panel overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
       >
         <table
           class="w-full text-left text-sm"
@@ -1514,7 +1514,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <section
-        class="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+        class="app-table-panel overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
       >
         <table class="w-full min-w-[700px] text-left text-sm">
           <thead class="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950">
@@ -1713,7 +1713,7 @@ onBeforeUnmount(() => {
       </div>
 
       <section
-        class="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+        class="app-table-panel overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
       >
         <h2 class="border-b border-slate-100 px-5 py-4 text-lg font-bold dark:border-slate-800">
           Borradores editables
@@ -1771,7 +1771,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section
-        class="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+        class="app-table-panel overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
       >
         <div
           class="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 p-5 dark:border-slate-800"
@@ -1872,7 +1872,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section
-        class="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+        class="app-table-panel overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
       >
         <h2
           class="border-b border-slate-100 px-5 py-4 text-lg font-bold dark:border-slate-800"
